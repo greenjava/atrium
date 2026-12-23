@@ -231,11 +231,16 @@ export function CoursePage() {
           <h1>{detail.title}</h1>
           {detail.summary && <p className="muted">{detail.summary}</p>}
         </div>
-        {detail.can_manage && (
-          <button type="button" className="btn btn-danger" onClick={deleteCourse} disabled={busy}>
-            {t('course.deleteCourse')}
-          </button>
-        )}
+        <div className="form-actions">
+          <Link to={`/courses/${detail.id}/quizzes`} className="btn btn-ghost">
+            {t('quizzes.open')}
+          </Link>
+          {detail.can_manage && (
+            <button type="button" className="btn btn-danger" onClick={deleteCourse} disabled={busy}>
+              {t('course.deleteCourse')}
+            </button>
+          )}
+        </div>
       </header>
 
       {detail.can_manage && (

@@ -224,7 +224,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -725,6 +725,201 @@ func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	}
 	for _, want := range []string{"announcement.created", "announcement.updated", "announcement.deleted",
 		"assignment.created", "submission.submitted", "submission.graded", "assignment.deleted"} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
+	}
+}
+
+func TestQuizzesFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Physics"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	enrol := alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	})
+	expectStatus(t, enrol, http.StatusCreated)
+
+	// Question bank is manager-only.
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/questions"), http.StatusForbidden)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "No", "options": []map[string]any{{"text": "A", "is_correct": true}, {"text": "B"}},
+	}), http.StatusForbidden)
+	badQuestion := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Bad", "options": []map[string]any{{"text": "A", "is_correct": true}, {"text": "B", "is_correct": true}},
+	})
+	expectStatus(t, badQuestion, http.StatusBadRequest)
+
+	q1 := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Speed of light?", "points": 2, "multiple_answers": false,
+		"options": []map[string]any{
+			{"text": "300 000 km/s", "is_correct": true},
+			{"text": "150 000 km/s", "is_correct": false},
+		},
+	})
+	expectStatus(t, q1, http.StatusCreated)
+	q1ID, _ := q1.data["id"].(string)
+	q1Options, _ := q1.data["options"].([]any)
+	q1CorrectID := q1Options[0].(map[string]any)["id"].(string)
+	q1WrongID := q1Options[1].(map[string]any)["id"].(string)
+	if q1Options[0].(map[string]any)["is_correct"] != true {
+		t.Fatalf("manager should see is_correct: %s", q1.raw)
+	}
+
+	q2 := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Units of time?", "points": 3, "multiple_answers": true,
+		"options": []map[string]any{
+			{"text": "Second", "is_correct": true},
+			{"text": "Metre", "is_correct": false},
+			{"text": "Hour", "is_correct": true},
+		},
+	})
+	expectStatus(t, q2, http.StatusCreated)
+	q2ID, _ := q2.data["id"].(string)
+	q2Options, _ := q2.data["options"].([]any)
+	q2Second := q2Options[0].(map[string]any)["id"].(string)
+	q2Metre := q2Options[1].(map[string]any)["id"].(string)
+	q2Hour := q2Options[2].(map[string]any)["id"].(string)
+
+	bank := alice.get("/api/v1/courses/" + courseID + "/questions")
+	expectStatus(t, bank, http.StatusOK)
+	if questions, _ := bank.data["questions"].([]any); len(questions) != 2 {
+		t.Fatalf("expected 2 questions: %s", bank.raw)
+	}
+
+	// Quiz CRUD and selection.
+	quizResp := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{
+		"title": "Unit 1 quiz", "description": "Basics", "max_attempts": 2,
+	})
+	expectStatus(t, quizResp, http.StatusCreated)
+	quizID, _ := quizResp.data["id"].(string)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{"title": "No"}),
+		http.StatusForbidden)
+	set := alice.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{
+		"question_ids": []string{q2ID, q1ID},
+	})
+	expectStatus(t, set, http.StatusOK)
+	if set.data["question_count"] != float64(2) || set.data["max_score"] != float64(5) {
+		t.Fatalf("unexpected quiz detail: %s", set.raw)
+	}
+	expectStatus(t, bob.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{
+		"question_ids": []string{q1ID},
+	}), http.StatusForbidden)
+
+	bobQuiz := bob.get("/api/v1/quizzes/" + quizID)
+	expectStatus(t, bobQuiz, http.StatusOK)
+	if bobQuiz.data["can_manage"] != false {
+		t.Fatalf("student should not manage: %s", bobQuiz.raw)
+	}
+	bobQuestions, _ := bobQuiz.data["questions"].([]any)
+	if len(bobQuestions) != 2 {
+		t.Fatalf("unexpected student quiz questions: %s", bobQuiz.raw)
+	}
+	for _, item := range bobQuestions {
+		for _, opt := range item.(map[string]any)["options"].([]any) {
+			if _, leaked := opt.(map[string]any)["is_correct"]; leaked {
+				t.Fatalf("student must not see correctness: %s", bobQuiz.raw)
+			}
+		}
+	}
+	bobQuizzes := bob.get("/api/v1/courses/" + courseID + "/quizzes")
+	expectStatus(t, bobQuizzes, http.StatusOK)
+	quizList, _ := bobQuizzes.data["quizzes"].([]any)
+	if len(quizList) != 1 || quizList[0].(map[string]any)["can_manage"] != false ||
+		quizList[0].(map[string]any)["max_score"] != float64(5) {
+		t.Fatalf("unexpected student quizzes: %s", bobQuizzes.raw)
+	}
+
+	// Attempts and auto-grading.
+	expectStatus(t, bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{"unknown": []string{q1CorrectID}},
+	}), http.StatusBadRequest)
+	attempt := bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{
+			q1ID: []string{q1CorrectID},
+			q2ID: []string{q2Hour, q2Second},
+		},
+	})
+	expectStatus(t, attempt, http.StatusCreated)
+	if attempt.data["score"] != float64(5) || attempt.data["max_score"] != float64(5) {
+		t.Fatalf("unexpected correct attempt: %s", attempt.raw)
+	}
+	attemptID, _ := attempt.data["id"].(string)
+	answers, _ := attempt.data["answers"].([]any)
+	if len(answers) != 2 {
+		t.Fatalf("attempt answers missing: %s", attempt.raw)
+	}
+
+	second := bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{
+			q1ID: []string{q1WrongID},
+			q2ID: []string{q2Second, q2Metre},
+		},
+	})
+	expectStatus(t, second, http.StatusCreated)
+	if second.data["score"] != float64(0) {
+		t.Fatalf("expected zero score: %s", second.raw)
+	}
+	exhausted := bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{})
+	expectStatus(t, exhausted, http.StatusConflict)
+	if code := errorCode(t, exhausted); code != "quiz.attempts_exhausted" {
+		t.Fatalf("unexpected error code %q", code)
+	}
+
+	bobAttempts := bob.get("/api/v1/quizzes/" + quizID + "/attempts")
+	expectStatus(t, bobAttempts, http.StatusOK)
+	if items, _ := bobAttempts.data["attempts"].([]any); len(items) != 2 {
+		t.Fatalf("expected 2 own attempts: %s", bobAttempts.raw)
+	}
+	aliceAttempts := alice.get("/api/v1/quizzes/" + quizID + "/attempts")
+	expectStatus(t, aliceAttempts, http.StatusOK)
+	allAttempts, _ := aliceAttempts.data["attempts"].([]any)
+	if len(allAttempts) != 2 || allAttempts[0].(map[string]any)["email"] != "bob@example.com" {
+		t.Fatalf("unexpected manager attempts: %s", aliceAttempts.raw)
+	}
+	attemptDetail := alice.get("/api/v1/quiz-attempts/" + attemptID)
+	expectStatus(t, attemptDetail, http.StatusOK)
+	if detailAnswers, _ := attemptDetail.data["answers"].([]any); len(detailAnswers) != 2 {
+		t.Fatalf("attempt detail missing answers: %s", attemptDetail.raw)
+	}
+
+	// Question removal and cascade.
+	inUse := alice.delete("/api/v1/questions/" + q1ID)
+	expectStatus(t, inUse, http.StatusConflict)
+	if code := errorCode(t, inUse); code != "question.in_use" {
+		t.Fatalf("unexpected error code %q", code)
+	}
+	expectStatus(t, alice.delete("/api/v1/quizzes/"+quizID), http.StatusNoContent)
+	expectStatus(t, alice.delete("/api/v1/questions/"+q1ID), http.StatusNoContent)
+	expectStatus(t, alice.delete("/api/v1/questions/"+q2ID), http.StatusNoContent)
+
+	auditResp := alice.get("/api/v1/audit/events")
+	expectStatus(t, auditResp, http.StatusOK)
+	events, _ := auditResp.data["events"].([]any)
+	seen := map[string]bool{}
+	for _, event := range events {
+		if action, ok := event.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{
+		"question.created", "quiz.created", "quiz.questions.updated",
+		"quiz.attempt.submitted", "quiz.deleted", "question.deleted",
+	} {
 		if !seen[want] {
 			t.Errorf("missing audit action %q", want)
 		}

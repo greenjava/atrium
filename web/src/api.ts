@@ -125,6 +125,86 @@ export interface AssignmentDetail extends Assignment {
   submissions?: Submission[];
 }
 
+export interface QuestionOption {
+  id: string;
+  text: string;
+  position: number;
+  is_correct?: boolean;
+}
+
+export interface Question {
+  id: string;
+  course_id: string;
+  prompt: string;
+  points: number;
+  multiple_answers: boolean;
+  options: QuestionOption[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuestionOptionInput {
+  text: string;
+  is_correct: boolean;
+}
+
+export interface QuestionInput {
+  prompt: string;
+  points: number;
+  multiple_answers: boolean;
+  options: QuestionOptionInput[];
+}
+
+export interface Quiz {
+  id: string;
+  course_id: string;
+  title: string;
+  description: string;
+  due_at: string;
+  max_attempts: number;
+  question_count: number;
+  max_score: number;
+  can_manage: boolean;
+  my_attempts_used: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuizQuestion {
+  id: string;
+  prompt: string;
+  points: number;
+  multiple_answers: boolean;
+  position: number;
+  options: QuestionOption[];
+}
+
+export interface QuizDetail extends Quiz {
+  questions: QuizQuestion[];
+}
+
+export interface AttemptAnswer {
+  question_id: string;
+  selected_option_ids: string[];
+  correct_option_ids: string[];
+  points: number;
+  awarded_points: number;
+}
+
+export interface Attempt {
+  id: string;
+  quiz_id: string;
+  user_id: string;
+  submitted_at: string;
+  score: number;
+  max_score: number;
+  email?: string;
+  display_name?: string;
+  answers?: AttemptAnswer[];
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -279,4 +359,31 @@ export const api = {
       method: 'POST',
       body: input,
     }),
+  listQuestions: (courseId: string) =>
+    request<{ questions: Question[] }>(`/courses/${courseId}/questions`),
+  createQuestion: (courseId: string, input: QuestionInput) =>
+    request<Question>(`/courses/${courseId}/questions`, { method: 'POST', body: input }),
+  updateQuestion: (id: string, input: QuestionInput) =>
+    request<Question>(`/questions/${id}`, { method: 'PUT', body: input }),
+  deleteQuestion: (id: string) => request<void>(`/questions/${id}`, { method: 'DELETE' }),
+  listQuizzes: (courseId: string) => request<{ quizzes: Quiz[] }>(`/courses/${courseId}/quizzes`),
+  createQuiz: (
+    courseId: string,
+    input: { title: string; description: string; due_at: string; max_attempts: number },
+  ) => request<Quiz>(`/courses/${courseId}/quizzes`, { method: 'POST', body: input }),
+  getQuiz: (id: string) => request<QuizDetail>(`/quizzes/${id}`),
+  updateQuiz: (
+    id: string,
+    input: { title?: string; description?: string; due_at?: string; max_attempts?: number },
+  ) => request<Quiz>(`/quizzes/${id}`, { method: 'PATCH', body: input }),
+  deleteQuiz: (id: string) => request<void>(`/quizzes/${id}`, { method: 'DELETE' }),
+  setQuizQuestions: (id: string, questionIds: string[]) =>
+    request<QuizDetail>(`/quizzes/${id}/questions`, {
+      method: 'PUT',
+      body: { question_ids: questionIds },
+    }),
+  submitAttempt: (quizId: string, answers: Record<string, string[]>) =>
+    request<Attempt>(`/quizzes/${quizId}/attempts`, { method: 'POST', body: { answers } }),
+  listAttempts: (quizId: string) => request<{ attempts: Attempt[] }>(`/quizzes/${quizId}/attempts`),
+  getAttempt: (attemptId: string) => request<Attempt>(`/quiz-attempts/${attemptId}`),
 };

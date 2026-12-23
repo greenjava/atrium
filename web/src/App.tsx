@@ -6,6 +6,7 @@ import { useI18n } from './i18n';
 import { AuthPage } from './pages/AuthPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { QuizzesPage } from './pages/QuizzesPage';
 
 export default function App() {
   const { t } = useI18n();
@@ -61,6 +62,7 @@ export default function App() {
       <Route element={<Shell me={me} onLogout={logout} />}>
         <Route index element={<DashboardPage role={me.role} />} />
         <Route path="courses/:id" element={<CoursePage />} />
+        <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

@@ -1,0 +1,188 @@
+// Package quizzes manages question banks, multiple-choice quizzes and attempts.
+package quizzes
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jwaechter/atrium/internal/platform/audit"
+	"github.com/jwaechter/atrium/internal/platform/courseaccess"
+	"github.com/jwaechter/atrium/internal/platform/database"
+	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/module"
+)
+
+// Sentinel errors.
+var (
+	ErrForbidden         = errors.New("quizzes: forbidden")
+	ErrQuestionNotFound  = errors.New("quizzes: question not found")
+	ErrQuizNotFound      = errors.New("quizzes: quiz not found")
+	ErrAttemptNotFound   = errors.New("quizzes: attempt not found")
+	ErrQuestionInUse     = errors.New("quizzes: question is used by a quiz")
+	ErrAttemptsExhausted = errors.New("quizzes: attempts exhausted")
+	ErrQuizClosed        = errors.New("quizzes: quiz is closed")
+	ErrQuizEmpty         = errors.New("quizzes: quiz has no questions")
+)
+
+// ValidationError carries per-field validation messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string { return "quizzes: validation failed" }
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// Manifest returns the module manifest.
+func Manifest() module.Manifest {
+	return module.Manifest{
+		ID:           "quizzes",
+		Version:      "0.1.0",
+		Description:  "Question banks, multiple-choice quizzes, attempts and auto-grading",
+		Dependencies: []string{"courses", "identity", "audit"},
+	}
+}
+
+// Migrations returns this module's SQL migrations.
+func Migrations() []database.Migration {
+	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		panic(fmt.Sprintf("quizzes: read migration: %v", err))
+	}
+	return []database.Migration{{
+		Module:  "quizzes",
+		Version: 1,
+		Name:    "init",
+		SQL:     string(sql),
+	}}
+}
+
+// QuestionOption is a single choice of a multiple-choice question.
+type QuestionOption struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	Position  int    `json:"position"`
+	IsCorrect *bool  `json:"is_correct,omitempty"`
+}
+
+// Question is a multiple-choice question in a course question bank.
+type Question struct {
+	ID              string           `json:"id"`
+	CourseID        string           `json:"course_id"`
+	Prompt          string           `json:"prompt"`
+	Points          int              `json:"points"`
+	MultipleAnswers bool             `json:"multiple_answers"`
+	Options         []QuestionOption `json:"options"`
+	CreatedBy       string           `json:"created_by"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+}
+
+// QuestionOptionInput is an option payload.
+type QuestionOptionInput struct {
+	Text      string `json:"text"`
+	IsCorrect bool   `json:"is_correct"`
+}
+
+// QuestionInput is the payload for creating or replacing a question.
+type QuestionInput struct {
+	Prompt          string                `json:"prompt"`
+	Points          int                   `json:"points"`
+	MultipleAnswers bool                  `json:"multiple_answers"`
+	Options         []QuestionOptionInput `json:"options"`
+}
+
+// Quiz is a multiple-choice quiz summary.
+type Quiz struct {
+	ID             string `json:"id"`
+	CourseID       string `json:"course_id"`
+	Title          string `json:"title"`
+	Description    string `json:"description"`
+	DueAt          string `json:"due_at"`
+	MaxAttempts    int    `json:"max_attempts"`
+	QuestionCount  int    `json:"question_count"`
+	MaxScore       int    `json:"max_score"`
+	CanManage      bool   `json:"can_manage"`
+	MyAttemptsUsed int    `json:"my_attempts_used"`
+	CreatedBy      string `json:"created_by"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// QuizQuestion is a question as attached to a quiz. Options omit IsCorrect for
+// students because the service strips it unless the caller can manage the quiz.
+type QuizQuestion struct {
+	ID              string           `json:"id"`
+	Prompt          string           `json:"prompt"`
+	Points          int              `json:"points"`
+	MultipleAnswers bool             `json:"multiple_answers"`
+	Position        int              `json:"position"`
+	Options         []QuestionOption `json:"options"`
+}
+
+// QuizDetail is a quiz with its ordered questions.
+type QuizDetail struct {
+	Quiz
+	Questions []QuizQuestion `json:"questions"`
+}
+
+// CreateQuizInput is the payload for creating a quiz.
+type CreateQuizInput struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	DueAt       string `json:"due_at"`
+	MaxAttempts int    `json:"max_attempts"`
+}
+
+// UpdateQuizInput is the payload for updating a quiz.
+type UpdateQuizInput struct {
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+	DueAt       *string `json:"due_at"`
+	MaxAttempts *int    `json:"max_attempts"`
+}
+
+// SetQuestionsInput is the payload for selecting quiz questions.
+type SetQuestionsInput struct {
+	QuestionIDs []string `json:"question_ids"`
+}
+
+// AttemptAnswer is a graded answer stored with an attempt.
+type AttemptAnswer struct {
+	QuestionID        string   `json:"question_id"`
+	SelectedOptionIDs []string `json:"selected_option_ids"`
+	CorrectOptionIDs  []string `json:"correct_option_ids"`
+	Points            int      `json:"points"`
+	AwardedPoints     int      `json:"awarded_points"`
+}
+
+// Attempt is a quiz attempt summary.
+type Attempt struct {
+	ID          string          `json:"id"`
+	QuizID      string          `json:"quiz_id"`
+	UserID      string          `json:"user_id"`
+	SubmittedAt string          `json:"submitted_at"`
+	Score       int             `json:"score"`
+	MaxScore    int             `json:"max_score"`
+	Email       string          `json:"email,omitempty"`
+	DisplayName string          `json:"display_name,omitempty"`
+	Answers     []AttemptAnswer `json:"answers,omitempty"`
+}
+
+// SubmitAttemptInput is the payload for submitting answers.
+type SubmitAttemptInput struct {
+	Answers map[string][]string `json:"answers"`
+}
+
+// Service implements question bank, quiz and attempt operations.
+type Service struct {
+	db      *database.DB
+	repo    *repository
+	courses courseaccess.Checker
+	users   directory.Users
+	audit   audit.Recorder
+	now     func() time.Time
+}

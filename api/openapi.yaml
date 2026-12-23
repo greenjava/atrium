@@ -634,6 +634,328 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/questions:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List the course question bank (course manager only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Questions with correctness flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [questions]
+                properties:
+                  questions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Question'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a multiple-choice question (course manager only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionInput'
+      responses:
+        '201':
+          description: Question created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /questions/{questionId}:
+    parameters:
+      - name: questionId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Replace a question and its options (course manager only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionInput'
+      responses:
+        '200':
+          description: Updated question
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Question'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete an unused question (course manager only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/quizzes:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course quizzes with stats and caller attempts
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Quizzes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [quizzes]
+                properties:
+                  quizzes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Quiz'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a quiz (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateQuizInput'
+      responses:
+        '201':
+          description: Quiz created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quiz'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /quizzes/{quizId}:
+    parameters:
+      - name: quizId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a quiz with ordered questions (correctness hidden from students)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Quiz detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuizDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Update quiz metadata (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateQuizInput'
+      responses:
+        '200':
+          description: Updated quiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quiz'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a quiz and its attempts (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /quizzes/{quizId}/questions:
+    parameters:
+      - name: quizId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Replace the ordered question list of a quiz (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question_ids]
+              properties:
+                question_ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Updated quiz detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuizDetail'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /quizzes/{quizId}/attempts:
+    parameters:
+      - name: quizId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: List attempts (all for managers, own for students)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempts]
+                properties:
+                  attempts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Attempt'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Submit answers and auto-grade an attempt
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: object
+                  additionalProperties:
+                    type: array
+                    items:
+                      type: string
+      responses:
+        '201':
+          description: Graded attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /quiz-attempts/{attemptId}:
+    parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get an attempt with graded answers (owner or course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Attempt detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /plugins:
     get:
       summary: List discovered WebAssembly plugins and their status
@@ -1139,6 +1461,210 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
+    QuestionOption:
+      type: object
+      required: [id, text, position]
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        position:
+          type: integer
+        is_correct:
+          type: boolean
+          description: Present only for course managers
+    Question:
+      type: object
+      required: [id, course_id, prompt, points, multiple_answers, options, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        prompt:
+          type: string
+        points:
+          type: integer
+        multiple_answers:
+          type: boolean
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionOption'
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    QuestionInput:
+      type: object
+      required: [prompt, options]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        points:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+        multiple_answers:
+          type: boolean
+          default: false
+        options:
+          type: array
+          minItems: 2
+          maxItems: 20
+          items:
+            type: object
+            required: [text]
+            properties:
+              text:
+                type: string
+                minLength: 1
+                maxLength: 500
+              is_correct:
+                type: boolean
+    Quiz:
+      type: object
+      required: [id, course_id, title, description, due_at, max_attempts, question_count, max_score,
+        can_manage, my_attempts_used, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        due_at:
+          type: string
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 20
+        question_count:
+          type: integer
+        max_score:
+          type: integer
+        can_manage:
+          type: boolean
+        my_attempts_used:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    QuizQuestion:
+      type: object
+      required: [id, prompt, points, multiple_answers, position, options]
+      properties:
+        id:
+          type: string
+        prompt:
+          type: string
+        points:
+          type: integer
+        multiple_answers:
+          type: boolean
+        position:
+          type: integer
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionOption'
+    QuizDetail:
+      allOf:
+        - $ref: '#/components/schemas/Quiz'
+        - type: object
+          required: [questions]
+          properties:
+            questions:
+              type: array
+              items:
+                $ref: '#/components/schemas/QuizQuestion'
+    CreateQuizInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+        due_at:
+          type: string
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 1
+    UpdateQuizInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+        due_at:
+          type: string
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 20
+    AttemptAnswer:
+      type: object
+      required: [question_id, selected_option_ids, correct_option_ids, points, awarded_points]
+      properties:
+        question_id:
+          type: string
+        selected_option_ids:
+          type: array
+          items:
+            type: string
+        correct_option_ids:
+          type: array
+          items:
+            type: string
+        points:
+          type: integer
+        awarded_points:
+          type: integer
+    Attempt:
+      type: object
+      required: [id, quiz_id, user_id, submitted_at, score, max_score]
+      properties:
+        id:
+          type: string
+        quiz_id:
+          type: string
+        user_id:
+          type: string
+        submitted_at:
+          type: string
+        score:
+          type: integer
+        max_score:
+          type: integer
+        email:
+          type: string
+        display_name:
+          type: string
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttemptAnswer'
     PluginInfo:
       type: object
       required: [id, name, version, api_version, status]

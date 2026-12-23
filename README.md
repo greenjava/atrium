@@ -8,7 +8,7 @@ The first milestone implements the core platform:
 
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
 - password reset by email, member invitations and transactional emails (SMTP or log mailer);
-- TOTP two-factor authentication, OpenID Connect single sign-on, per-IP auth rate limiting and SCIM 2.0 user/group provisioning;
+- TOTP two-factor authentication, OpenID Connect and SAML 2.0 single sign-on, per-IP auth rate limiting and SCIM 2.0 user/group provisioning;
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
@@ -134,16 +134,30 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_BACKUP_RETENTION` | `7` | Number of automatic backups kept in `ATRIUM_BACKUP_DIR` |
 | `ATRIUM_JOBS_POLL_SECONDS` | `60` | Background job poll interval (`0` disables the worker) |
 | `ATRIUM_SCIM_TOKEN` | — | Bearer token enabling SCIM 2.0 provisioning endpoints (empty disables) |
+| `ATRIUM_SAML_IDP_METADATA` | — | SAML IdP metadata URL or file path (enables SAML SSO) |
+| `ATRIUM_SAML_SP_KEY_FILE` | — | SAML SP private key PEM file (optional; ephemeral key when empty) |
+| `ATRIUM_SAML_SP_CERT_FILE` | — | SAML SP certificate PEM file (optional; ephemeral cert when empty) |
+| `ATRIUM_SAML_LABEL` | `SAML` | Label of the SAML button on the sign-in page |
 
-### Single sign-on (OIDC)
+### Single sign-on (OIDC and SAML)
 
 Set `ATRIUM_OIDC_ISSUER`, `ATRIUM_OIDC_CLIENT_ID`, `ATRIUM_OIDC_CLIENT_SECRET`
 and, if needed, `ATRIUM_OIDC_REDIRECT_URL`. Atrium discovers the provider
 configuration, redirects users to the authorization endpoint with state and
 nonce protection, verifies the ID token, and links or provisions a local
-account by verified email. Without configuration the sign-in page only shows
-local and invite flows. Users can enable TOTP two-factor authentication from
-**My account** (`/account`).
+account by verified email.
+
+SAML 2.0 SP-initiated SSO is enabled by setting `ATRIUM_SAML_IDP_METADATA`
+(IdP metadata URL or file path); optionally configure stable SP credentials
+with `ATRIUM_SAML_SP_KEY_FILE` and `ATRIUM_SAML_SP_CERT_FILE`. The SP metadata
+is served at `/api/v1/auth/saml/metadata`, with ACS at
+`/api/v1/auth/saml/acs`, and assertions provision/link accounts by NameID and
+email attributes. Without static SP files an ephemeral self-signed key pair is
+generated at startup (metadata changes across restarts).
+
+Without configuration the sign-in page only shows local and invite flows.
+Users can enable TOTP two-factor authentication from **My account**
+(`/account`).
 
 Commands:
 
@@ -390,6 +404,10 @@ risk; they do not replace code review for security and business logic.
   (basic `eq` filters, pagination, PATCH/PUT/DELETE; DELETE deactivates/revokes
   sessions; groups map to organization cohorts). ServiceProviderConfig, bulk,
   /Me and full SCIM filter grammar are not implemented yet.
+- SAML 2.0 supports SP-initiated SSO with IdP metadata loaded at startup
+  (URL or file), static or ephemeral SP keys, and links accounts by NameID/email
+  attributes. IdP-initiated SSO, single logout, metadata auto-refresh and
+  encrypted assertions beyond library defaults are not covered by tests yet.
 - Course completion criteria cover all assignments submitted, all quizzes
   passed and a minimum grade percentage; manual overrides, per-resource
   completion and completion certificates are not implemented yet. Group
@@ -428,7 +446,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing and SAML.
+Near term: LTI 1.3 Deep Linking/AGS/NRPS and richer SCORM sequencing.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins,

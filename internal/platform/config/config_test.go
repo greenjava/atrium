@@ -30,6 +30,10 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_BACKUP_RETENTION", "")
 	t.Setenv("ATRIUM_JOBS_POLL_SECONDS", "")
 	t.Setenv("ATRIUM_SCIM_TOKEN", "")
+	t.Setenv("ATRIUM_SAML_IDP_METADATA", "")
+	t.Setenv("ATRIUM_SAML_SP_KEY_FILE", "")
+	t.Setenv("ATRIUM_SAML_SP_CERT_FILE", "")
+	t.Setenv("ATRIUM_SAML_LABEL", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -61,7 +65,8 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("unexpected auth defaults: %+v", cfg)
 	}
 	if cfg.BackupDir != "backups" || cfg.BackupInterval != 24*time.Hour || cfg.BackupRetention != 7 ||
-		cfg.JobsPollInterval != time.Minute || cfg.ScimToken != "" {
+		cfg.JobsPollInterval != time.Minute || cfg.ScimToken != "" || cfg.SAMLIDPMetadata != "" ||
+		cfg.SAMLLabel != "SAML" {
 		t.Fatalf("unexpected jobs/backup defaults: %+v", cfg)
 	}
 }
@@ -106,6 +111,10 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_BACKUP_RETENTION", "14")
 	t.Setenv("ATRIUM_JOBS_POLL_SECONDS", "30")
 	t.Setenv("ATRIUM_SCIM_TOKEN", "scim-secret-token")
+	t.Setenv("ATRIUM_SAML_IDP_METADATA", "https://idp.example.com/saml/metadata")
+	t.Setenv("ATRIUM_SAML_SP_KEY_FILE", "/etc/atrium/saml.key")
+	t.Setenv("ATRIUM_SAML_SP_CERT_FILE", "/etc/atrium/saml.crt")
+	t.Setenv("ATRIUM_SAML_LABEL", "ENT SAML")
 
 	cfg, err := Load()
 	if err != nil {
@@ -174,6 +183,7 @@ func TestLoadErrors(t *testing.T) {
 		{"bad backup retention", "ATRIUM_BACKUP_RETENTION", "0"},
 		{"bad jobs poll", "ATRIUM_JOBS_POLL_SECONDS", "-1"},
 		{"short scim token", "ATRIUM_SCIM_TOKEN", "short"},
+		{"saml key without cert", "ATRIUM_SAML_SP_KEY_FILE", "/tmp/key.pem"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,6 +221,7 @@ func TestValidate(t *testing.T) {
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, BackupDir: "backups", BackupInterval: 0, BackupRetention: 1},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, BackupDir: "backups", BackupInterval: time.Hour, BackupRetention: 0},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, ScimToken: "short"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, SAMLKeyFile: "key.pem"},
 	}
 	for i, cfg := range invalid {
 		if err := cfg.Validate(); err == nil {

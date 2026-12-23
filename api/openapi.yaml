@@ -3901,13 +3901,19 @@ components:
           type: string
     AuthProviders:
       type: object
-      required: [oidc_enabled]
+      required: [oidc_enabled, saml_enabled]
       properties:
         oidc_enabled:
           type: boolean
         oidc_label:
           type: string
         oidc_login_url:
+          type: string
+        saml_enabled:
+          type: boolean
+        saml_label:
+          type: string
+        saml_login_url:
           type: string
     Me:
       type: object

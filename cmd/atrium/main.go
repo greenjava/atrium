@@ -114,6 +114,10 @@ Environment:
   ATRIUM_BACKUP_RETENTION     automatic backups to keep (default 7)
   ATRIUM_JOBS_POLL_SECONDS    background job poll interval (default 60; 0 disables)
   ATRIUM_SCIM_TOKEN           bearer token enabling SCIM 2.0 provisioning (empty disables)
+  ATRIUM_SAML_IDP_METADATA    SAML IdP metadata URL or file path (enables SAML SSO)
+  ATRIUM_SAML_SP_KEY_FILE     SAML SP private key PEM file (optional)
+  ATRIUM_SAML_SP_CERT_FILE    SAML SP certificate PEM file (optional)
+  ATRIUM_SAML_LABEL           SAML button label (default SAML)
 `, version.Version)
 }
 

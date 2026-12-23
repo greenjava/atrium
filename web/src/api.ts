@@ -22,6 +22,9 @@ export interface AuthProviders {
   oidc_enabled: boolean;
   oidc_label?: string;
   oidc_login_url?: string;
+  saml_enabled?: boolean;
+  saml_label?: string;
+  saml_login_url?: string;
 }
 
 export interface MFAStatus {

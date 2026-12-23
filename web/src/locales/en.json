@@ -46,7 +46,8 @@
     "missingToken": "The reset token is missing from the link.",
     "mfaCode": "Authentication code",
     "mfaSubmit": "Verify",
-    "ssoButton": "Sign in with {provider}"
+    "ssoButton": "Sign in with {provider}",
+    "samlButton": "Sign in with {provider} (SAML)"
   },
   "account": {
     "title": "My account",
@@ -454,7 +455,8 @@
     "grade_category_not_found": "Gradebook category not found.",
     "file_not_found": "File not found.",
     "question_attachment_not_found": "Question attachment not found.",
-    "webhook_not_found": "Webhook not found."
+    "webhook_not_found": "Webhook not found.",
+    "auth_saml_failed": "SAML authentication failed."
   },
   "reports": {
     "open": "Reports",

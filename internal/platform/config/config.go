@@ -51,6 +51,10 @@ type Config struct {
 	BackupRetention  int
 	JobsPollInterval time.Duration
 	ScimToken        string
+	SAMLIDPMetadata  string
+	SAMLKeyFile      string
+	SAMLCertFile     string
+	SAMLLabel        string
 }
 
 // Load builds a Config from the process environment.
@@ -93,6 +97,10 @@ func Load() (Config, error) {
 		BackupRetention:  7,
 		JobsPollInterval: time.Minute,
 		ScimToken:        os.Getenv("ATRIUM_SCIM_TOKEN"),
+		SAMLIDPMetadata:  os.Getenv("ATRIUM_SAML_IDP_METADATA"),
+		SAMLKeyFile:      os.Getenv("ATRIUM_SAML_SP_KEY_FILE"),
+		SAMLCertFile:     os.Getenv("ATRIUM_SAML_SP_CERT_FILE"),
+		SAMLLabel:        env("ATRIUM_SAML_LABEL", "SAML"),
 	}
 
 	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
@@ -245,6 +253,9 @@ func (c Config) validateAuth() error {
 	if c.OIDCRedirectURL != "" &&
 		!strings.HasPrefix(c.OIDCRedirectURL, "http://") && !strings.HasPrefix(c.OIDCRedirectURL, "https://") {
 		return fmt.Errorf("OIDC redirect URL must start with http:// or https://")
+	}
+	if (c.SAMLKeyFile == "") != (c.SAMLCertFile == "") {
+		return fmt.Errorf("SAML SP key file and certificate file must both be set")
 	}
 	return nil
 }

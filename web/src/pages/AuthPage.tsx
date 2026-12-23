@@ -189,6 +189,14 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
                 {t('auth.ssoButton', { provider: providers.oidc_label ?? 'SSO' })}
               </a>
             )}
+            {mode === 'login' && providers?.saml_enabled && (
+              <a
+                className="btn btn-ghost btn-block"
+                href={providers.saml_login_url ?? '/api/v1/auth/saml/login'}
+              >
+                {t('auth.samlButton', { provider: providers.saml_label ?? 'SAML' })}
+              </a>
+            )}
             {mode === 'login' && (
               <button type="button" className="link-button" onClick={() => switchMode('forgot')}>
                 {t('auth.forgotLink')}

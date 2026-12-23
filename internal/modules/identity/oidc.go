@@ -69,6 +69,9 @@ type ProviderInfo struct {
 	OIDCEnabled bool   `json:"oidc_enabled"`
 	OIDCLabel   string `json:"oidc_label,omitempty"`
 	OIDCLogin   string `json:"oidc_login_url,omitempty"`
+	SAMLEnabled bool   `json:"saml_enabled"`
+	SAMLLabel   string `json:"saml_label,omitempty"`
+	SAMLLogin   string `json:"saml_login_url,omitempty"`
 }
 
 // RegisterProviderRoute exposes configured login providers.

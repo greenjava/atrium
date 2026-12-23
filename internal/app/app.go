@@ -215,6 +215,12 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 			return nil, err
 		}
 	}
+	samlHandler, err := newSAMLHandler(ctx, cfg, identitySvc)
+	if err != nil {
+		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+		_ = db.Close()
+		return nil, err
+	}
 	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore, courses.ImageOptions{
 		MaxDimension:       cfg.ImageMaxDim,
 		ThumbnailDimension: cfg.ImageThumbDim,
@@ -314,14 +320,20 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	mux.HandleFunc("GET /api/v1/meta", a.meta)
 	identityHandler.RegisterPublicRoutes(mux)
 	identityHandler.RegisterProtectedRoutes(mux, a.requireAuth)
+	providerInfo := identity.ProviderInfo{OIDCEnabled: false, SAMLEnabled: false}
 	if oidcHandler != nil {
 		oidcHandler.RegisterRoutes(mux)
-		identity.RegisterProviderRoute(mux, identity.ProviderInfo{
-			OIDCEnabled: true, OIDCLabel: cfg.OIDCLabel, OIDCLogin: "/api/v1/auth/oidc/login",
-		})
-	} else {
-		identity.RegisterProviderRoute(mux, identity.ProviderInfo{OIDCEnabled: false})
+		providerInfo.OIDCEnabled = true
+		providerInfo.OIDCLabel = cfg.OIDCLabel
+		providerInfo.OIDCLogin = "/api/v1/auth/oidc/login"
 	}
+	if samlHandler != nil {
+		samlHandler.RegisterRoutes(mux)
+		providerInfo.SAMLEnabled = true
+		providerInfo.SAMLLabel = cfg.SAMLLabel
+		providerInfo.SAMLLogin = "/api/v1/auth/saml/login"
+	}
+	identity.RegisterProviderRoute(mux, providerInfo)
 	orgsHandler.RegisterRoutes(mux, a.requireAuth)
 	coursesHandler.RegisterRoutes(mux, a.requireAuth)
 	auditHandler.RegisterRoutes(mux, a.requireAuth)
@@ -358,6 +370,15 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	a.Handler = httpapi.RateLimitMiddleware(limiter, cfg.TrustProxy, a.Handler)
 	a.stopJobs = jobsSvc.Start(ctx, cfg.JobsPollInterval)
 	return a, nil
+}
+
+func newSAMLHandler(ctx context.Context, cfg config.Config, svc *identity.Service) (*identity.SAMLHandler, error) {
+	if cfg.SAMLIDPMetadata == "" {
+		return nil, nil
+	}
+	return identity.NewSAMLHandler(ctx, svc, identity.SAMLOptions{
+		IDPMetadata: cfg.SAMLIDPMetadata, KeyFile: cfg.SAMLKeyFile, CertFile: cfg.SAMLCertFile,
+	}, cfg.PublicURL, cfg.CookieSecure, cfg.SessionTTL)
 }
 
 // Close releases plugins, background workers and database resources held by

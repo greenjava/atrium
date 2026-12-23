@@ -46,7 +46,8 @@
     "missingToken": "Le jeton de réinitialisation est absent du lien.",
     "mfaCode": "Code d'authentification",
     "mfaSubmit": "Vérifier",
-    "ssoButton": "Se connecter avec {provider}"
+    "ssoButton": "Se connecter avec {provider}",
+    "samlButton": "Se connecter avec {provider} (SAML)"
   },
   "account": {
     "title": "Mon compte",
@@ -454,7 +455,8 @@
     "grade_category_not_found": "Catégorie du carnet de notes introuvable.",
     "file_not_found": "Fichier introuvable.",
     "question_attachment_not_found": "Pièce jointe de la question introuvable.",
-    "webhook_not_found": "Webhook introuvable."
+    "webhook_not_found": "Webhook introuvable.",
+    "auth_saml_failed": "Échec de l’authentification SAML."
   },
   "reports": {
     "open": "Rapports",

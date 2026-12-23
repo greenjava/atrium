@@ -1805,8 +1805,8 @@ func TestMFAFlow(t *testing.T) {
 
 	providers := alice.get("/api/v1/auth/providers")
 	expectStatus(t, providers, http.StatusOK)
-	if providers.data["oidc_enabled"] != false {
-		t.Fatalf("expected OIDC disabled: %s", providers.raw)
+	if providers.data["oidc_enabled"] != false || providers.data["saml_enabled"] != false {
+		t.Fatalf("expected OIDC and SAML disabled: %s", providers.raw)
 	}
 
 	status := alice.get("/api/v1/auth/mfa")
@@ -3237,6 +3237,50 @@ func TestWebhooksFlow(t *testing.T) {
 	audit := alice.get("/api/v1/audit/events?limit=100")
 	if !strings.Contains(string(audit.raw), "webhook.created") || !strings.Contains(string(audit.raw), "webhook.deleted") {
 		t.Fatalf("missing webhook audit events: %s", audit.raw)
+	}
+}
+
+func TestSAMLProviderWiringFlow(t *testing.T) {
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/samlmetadata+xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example/metadata">
+  <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example/sso"/>
+  </md:IDPSSODescriptor>
+</md:EntityDescriptor>`)
+	}))
+	defer idp.Close()
+	server, _ := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.SAMLIDPMetadata = idp.URL + "/metadata"
+		cfg.SAMLLabel = "ENT"
+		cfg.PublicURL = "http://atrium.test"
+	})
+	client := newTestClient(t, server.URL)
+	providers := client.get("/api/v1/auth/providers")
+	expectStatus(t, providers, http.StatusOK)
+	if providers.data["saml_enabled"] != true || providers.data["saml_label"] != "ENT" ||
+		providers.data["saml_login_url"] != "/api/v1/auth/saml/login" {
+		t.Fatalf("unexpected providers: %s", providers.raw)
+	}
+	metadata := client.get("/api/v1/auth/saml/metadata")
+	expectStatus(t, metadata, http.StatusOK)
+	if !strings.Contains(string(metadata.raw), "EntityDescriptor") || !strings.Contains(string(metadata.raw), "AssertionConsumerService") {
+		t.Fatalf("unexpected SP metadata: %s", metadata.raw)
+	}
+	noRedirect := *client.client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/auth/saml/login", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "https://idp.example/sso?SAMLRequest=") {
+		t.Fatalf("unexpected SAML login redirect: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 

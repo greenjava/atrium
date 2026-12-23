@@ -407,7 +407,11 @@
     "pluginSaveSettings": "Save settings",
     "pluginSecretSet": "Stored — leave blank to keep",
     "pluginSecretClear": "Clear stored value",
-    "pluginNumberInvalid": "Enter a valid number."
+    "pluginNumberInvalid": "Enter a valid number.",
+    "pluginSignature": "Signature",
+    "pluginSignature_verified": "verified",
+    "pluginSignature_unsigned": "unsigned",
+    "pluginSignature_invalid": "invalid"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",

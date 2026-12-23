@@ -166,3 +166,20 @@ make examples-build
 
 Each build runs `GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o plugin.wasm .`
 inside the plugin's `src` directory.
+
+## Sign and verify a plugin
+
+The example plugins are shipped unsigned. To exercise signed bundles, generate
+a development key and sign a copied plugin directory (including its `src/`
+files):
+
+```bash
+./bin/atrium plugins keygen -key-id dev-key -output /tmp/dev-key.json
+./bin/atrium plugins sign -dir plugins/study-tips -key /tmp/dev-key.json
+export ATRIUM_PLUGIN_TRUSTED_KEYS='dev-key=<public key printed by keygen>'
+./bin/atrium plugins list
+```
+
+`plugins list` reports `"signature": {"state":"verified","key_id":"dev-key"}`
+for a valid bundle. Set `ATRIUM_PLUGIN_SIGNATURE_POLICY=require` to reject
+unsigned or untrusted plugins. Do not commit private signing keys.

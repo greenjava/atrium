@@ -810,6 +810,35 @@ func TestPluginHTTPCapability(t *testing.T) {
 	}
 }
 
+func TestPluginSignaturePolicyAppWiring(t *testing.T) {
+	server, _ := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.PluginTrustedKeys = "publisher=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		cfg.PluginSignaturePolicy = "require"
+	}, "study-tips")
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	list := alice.get("/api/v1/plugins")
+	expectStatus(t, list, http.StatusOK)
+	plugins, _ := list.data["plugins"].([]any)
+	if len(plugins) != 1 {
+		t.Fatalf("expected one plugin entry: %s", list.raw)
+	}
+	info := plugins[0].(map[string]any)
+	signature, _ := info["signature"].(map[string]any)
+	if info["status"] != "invalid" || signature["state"] != "unsigned" {
+		t.Fatalf("expected unsigned plugin to be invalid under require policy: %s", list.raw)
+	}
+	errorText, _ := info["error"].(string)
+	if !strings.Contains(errorText, "not signed") {
+		t.Fatalf("unexpected signature error: %q", errorText)
+	}
+}
+
 func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	server, _ := newTestServer(t)
 	alice := newTestClient(t, server.URL)

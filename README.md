@@ -34,8 +34,8 @@ The first milestone implements the core platform:
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
-  event hooks, administrator settings, live reload and an allowlisted
-  outbound HTTP bridge, plus example plugins;
+  event hooks, administrator settings, live reload, Ed25519-signed bundles
+  and an allowlisted outbound HTTP bridge, plus example plugins;
 - an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
@@ -106,6 +106,8 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_PLUGINS_DIR` | `plugins` | Directory scanned for WebAssembly plugins (reload from admin UI/API or restart) |
 | `ATRIUM_PLUGIN_DATA_DIR` | `plugin-data` | Per-plugin persistent storage directory (`/data` in WASM) |
 | `ATRIUM_PLUGIN_TIMEOUT_MS` | `3000` | Timeout per plugin invocation |
+| `ATRIUM_PLUGIN_TRUSTED_KEYS` | — | Comma-separated `key_id=base64` Ed25519 public keys for signed bundles |
+| `ATRIUM_PLUGIN_SIGNATURE_POLICY` | `optional` | `optional` loads unsigned plugins; `require` rejects them |
 | `ATRIUM_FILES_DIR` | `data/files` | Local storage directory for uploaded image resources |
 | `ATRIUM_FILES_DRIVER` | `local` | `local` or `s3` |
 | `ATRIUM_S3_BUCKET` | — | S3 bucket (required for `s3`) |
@@ -167,6 +169,10 @@ atrium [serve] --addr :8080     start the server (applies migrations automatical
 atrium migrate                  apply migrations and exit
 atrium create-admin [flags]     create or promote an organization owner
 atrium plugins list             list discovered WebAssembly plugins
+atrium plugins keygen -key-id ID -output FILE
+                                generate an Ed25519 plugin signing key
+atrium plugins sign -dir DIR -key FILE
+                                write plugin.sig for a plugin directory
 atrium backup create [-output FILE]
 atrium backup inspect FILE
 atrium backup restore FILE
@@ -259,6 +265,34 @@ are reported in `atrium plugins list` and `/api/v1/plugins` with status
 directory, compiles new plugins, unloads removed ones and preserves stored
 settings.
 
+### Signed plugin bundles
+
+A plugin directory can be signed with an Ed25519 key. `plugin.sig` contains a
+versioned JSON manifest with `key_id`, the base64 signature and SHA-256
+digests of every regular file in the directory except `plugin.sig` itself
+(including nested assets). Extra, missing or modified files invalidate the
+signature. Generate a key pair and sign a bundle from the CLI:
+
+```bash
+./bin/atrium plugins keygen -key-id release-2026 -output release-key.json
+export ATRIUM_PLUGIN_TRUSTED_KEYS='release-2026=<base64 public key printed by keygen>'
+export ATRIUM_PLUGIN_SIGNATURE_POLICY=require
+./bin/atrium plugins sign -dir plugins/my-plugin -key release-key.json
+```
+
+Private key files are written with mode `0600` and are never overwritten.
+Signed plugins are verified at startup and on reload: `verified` bundles load
+when their `key_id` is trusted, while unknown keys, malformed signatures,
+modified files or a missing `plugin.sig` under `require` policy are reported
+as `invalid` plugins with a signature error and do not execute. Without
+trusted keys, unsigned plugins remain loadable under the default `optional`
+policy; a bundle carrying a signature still requires its key to be trusted.
+The plugin listing includes a `signature` object (`verified`, `unsigned` or
+`invalid` plus `key_id`), shown in the admin page. Signing proves integrity
+and key possession but there is no certificate chain, expiry, revocation list
+or online key rotation yet; rotate by adding a new key to
+`ATRIUM_PLUGIN_TRUSTED_KEYS`, re-signing and removing the old key.
+
 Plugins with the `http` capability import the host module
 `atrium.http_request(req_ptr, req_len, resp_ptr, resp_cap) -> i32` (WASM
 linear-memory pointers). The host parses a JSON request (`method`, `url`,
@@ -273,7 +307,8 @@ code (`-1` arguments, `-2` invalid request, `-3` denied, `-4` upstream error,
 `-5` too large). Three examples are provided in
 [`examples/plugins/`](examples/plugins/README.md): `study-tips` (action +
 setting), `course-journal` (events + storage) and `http-client` (allowlisted
-outbound HTTP). The invocation contract is documented
+outbound HTTP). They are shipped unsigned so the optional policy works out of
+the box; sign them before enabling `require`. The invocation contract is documented
 in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
 rationale in [`docs/adr/0004-wasm-plugins.md`](docs/adr/0004-wasm-plugins.md).
 
@@ -424,8 +459,11 @@ risk; they do not replace code review for security and business logic.
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
-- Plugins have no raw socket access, no database access, no signed bundle
-  verification and no WASM UI widgets yet. Opt-in outbound HTTP is restricted
+- Plugins have no raw socket access, no database access and no WASM UI
+  widgets yet. Signed bundles verify Ed25519 signatures against static
+  `ATRIUM_PLUGIN_TRUSTED_KEYS` entries and cover files with SHA-256, without
+  certificates, expiry/revocation lists or automatic key rotation. Opt-in
+  outbound HTTP is restricted
   to manifest `http_allowlist` hosts and public IP addresses, does not follow
   redirects, disables proxies and does not provide a cookie jar; WebSockets,
   streaming bodies and DNS-over-HTTPS hosts still follow the same public-IP
@@ -487,7 +525,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: signed plugin bundles or richer SCORM sequencing.
+Near term: richer SCORM sequencing or WASM UI widgets.
 
-Later: WASM UI widgets, out-of-process plugins, PostgreSQL hardening,
-multi-tenant support, search, mobile PWA.
+Later: out-of-process plugins, PostgreSQL hardening, multi-tenant support,
+search, mobile PWA.

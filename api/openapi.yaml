@@ -4911,6 +4911,15 @@ components:
           additionalProperties:
             type: boolean
           description: Secret setting keys with a stored value; secret values are never returned.
+    PluginSignature:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [verified, unsigned, invalid]
+        key_id:
+          type: string
     PluginInfo:
       type: object
       required: [id, name, version, api_version, status]
@@ -4955,6 +4964,8 @@ components:
           items:
             type: string
           description: Allowed hostnames (exact or *.wildcard) for the http capability
+        signature:
+          $ref: '#/components/schemas/PluginSignature'
         config:
           type: object
           additionalProperties: true

@@ -17,6 +17,8 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGINS_DIR", "")
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "")
+	t.Setenv("ATRIUM_PLUGIN_TRUSTED_KEYS", "")
+	t.Setenv("ATRIUM_PLUGIN_SIGNATURE_POLICY", "")
 	t.Setenv("ATRIUM_FILES_DIR", "")
 	t.Setenv("ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "")
 	t.Setenv("ATRIUM_TRUST_PROXY", "")
@@ -48,7 +50,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LogLevel != slog.LevelInfo {
 		t.Fatalf("unexpected log level: %v", cfg.LogLevel)
 	}
-	if cfg.PluginsDir != "plugins" || cfg.PluginDataDir != "plugin-data" || cfg.PluginTimeout != 3*time.Second {
+	if cfg.PluginsDir != "plugins" || cfg.PluginDataDir != "plugin-data" || cfg.PluginTimeout != 3*time.Second ||
+		cfg.PluginTrustedKeys != "" || cfg.PluginSignaturePolicy != "optional" {
 		t.Fatalf("unexpected plugin defaults: %+v", cfg)
 	}
 	if cfg.FilesDir != "data/files" {
@@ -82,6 +85,8 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGINS_DIR", "/srv/atrium/plugins")
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "/var/lib/atrium/plugin-data")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "1500")
+	t.Setenv("ATRIUM_PLUGIN_TRUSTED_KEYS", "release=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	t.Setenv("ATRIUM_PLUGIN_SIGNATURE_POLICY", "require")
 	t.Setenv("ATRIUM_FILES_DIR", "/var/lib/atrium/files")
 	t.Setenv("ATRIUM_FILES_DRIVER", "s3")
 	t.Setenv("ATRIUM_S3_BUCKET", "atrium-bucket")
@@ -126,7 +131,10 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.BcryptCost != 10 || cfg.SessionTTL != 12*time.Hour || !cfg.CookieSecure || cfg.LogLevel != slog.LevelDebug {
 		t.Fatalf("unexpected overrides: %+v", cfg)
 	}
-	if cfg.PluginsDir != "/srv/atrium/plugins" || cfg.PluginDataDir != "/var/lib/atrium/plugin-data" || cfg.PluginTimeout != 1500*time.Millisecond {
+	if cfg.PluginsDir != "/srv/atrium/plugins" || cfg.PluginDataDir != "/var/lib/atrium/plugin-data" ||
+		cfg.PluginTimeout != 1500*time.Millisecond ||
+		cfg.PluginTrustedKeys != "release=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" ||
+		cfg.PluginSignaturePolicy != "require" {
 		t.Fatalf("unexpected plugin overrides: %+v", cfg)
 	}
 	if cfg.FilesDir != "/var/lib/atrium/files" {
@@ -168,6 +176,8 @@ func TestLoadErrors(t *testing.T) {
 		{"low cost", "ATRIUM_BCRYPT_COST", "2"},
 		{"bad plugin timeout", "ATRIUM_PLUGIN_TIMEOUT_MS", "abc"},
 		{"zero plugin timeout", "ATRIUM_PLUGIN_TIMEOUT_MS", "0"},
+		{"bad plugin signature policy", "ATRIUM_PLUGIN_SIGNATURE_POLICY", "strict"},
+		{"require signatures without keys", "ATRIUM_PLUGIN_SIGNATURE_POLICY", "require"},
 		{"bad files driver", "ATRIUM_FILES_DRIVER", "ftp"},
 		{"s3 without bucket", "ATRIUM_FILES_DRIVER", "s3"},
 		{"bad s3 path style", "ATRIUM_S3_PATH_STYLE", "maybe"},
@@ -222,6 +232,8 @@ func TestValidate(t *testing.T) {
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, BackupDir: "backups", BackupInterval: time.Hour, BackupRetention: 0},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, ScimToken: "short"},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, SAMLKeyFile: "key.pem"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, PluginSignaturePolicy: "strict"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, PluginSignaturePolicy: "require"},
 	}
 	for i, cfg := range invalid {
 		if err := cfg.Validate(); err == nil {

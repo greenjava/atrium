@@ -12,95 +12,99 @@ import (
 
 // Config holds all runtime settings for the Atrium server.
 type Config struct {
-	Addr             string
-	DBDriver         string
-	DBDSN            string
-	BcryptCost       int
-	SessionTTL       time.Duration
-	CookieSecure     bool
-	LogLevel         slog.Level
-	PluginsDir       string
-	PluginDataDir    string
-	PluginTimeout    time.Duration
-	FilesDir         string
-	FilesDriver      string
-	S3Bucket         string
-	S3Region         string
-	S3Endpoint       string
-	S3Prefix         string
-	S3AccessKeyID    string
-	S3SecretKey      string
-	S3PathStyle      bool
-	ImageMaxDim      int
-	ImageThumbDim    int
-	SMTPHost         string
-	SMTPPort         int
-	SMTPUsername     string
-	SMTPPassword     string
-	SMTPFrom         string
-	PublicURL        string
-	OIDCIssuer       string
-	OIDCClientID     string
-	OIDCClientSecret string
-	OIDCRedirectURL  string
-	OIDCLabel        string
-	AuthRateLimit    int
-	TrustProxy       bool
-	BackupDir        string
-	BackupInterval   time.Duration
-	BackupRetention  int
-	JobsPollInterval time.Duration
-	ScimToken        string
-	SAMLIDPMetadata  string
-	SAMLKeyFile      string
-	SAMLCertFile     string
-	SAMLLabel        string
+	Addr                  string
+	DBDriver              string
+	DBDSN                 string
+	BcryptCost            int
+	SessionTTL            time.Duration
+	CookieSecure          bool
+	LogLevel              slog.Level
+	PluginsDir            string
+	PluginDataDir         string
+	PluginTimeout         time.Duration
+	PluginTrustedKeys     string
+	PluginSignaturePolicy string
+	FilesDir              string
+	FilesDriver           string
+	S3Bucket              string
+	S3Region              string
+	S3Endpoint            string
+	S3Prefix              string
+	S3AccessKeyID         string
+	S3SecretKey           string
+	S3PathStyle           bool
+	ImageMaxDim           int
+	ImageThumbDim         int
+	SMTPHost              string
+	SMTPPort              int
+	SMTPUsername          string
+	SMTPPassword          string
+	SMTPFrom              string
+	PublicURL             string
+	OIDCIssuer            string
+	OIDCClientID          string
+	OIDCClientSecret      string
+	OIDCRedirectURL       string
+	OIDCLabel             string
+	AuthRateLimit         int
+	TrustProxy            bool
+	BackupDir             string
+	BackupInterval        time.Duration
+	BackupRetention       int
+	JobsPollInterval      time.Duration
+	ScimToken             string
+	SAMLIDPMetadata       string
+	SAMLKeyFile           string
+	SAMLCertFile          string
+	SAMLLabel             string
 }
 
 // Load builds a Config from the process environment.
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:             env("ATRIUM_ADDR", ":8080"),
-		DBDriver:         strings.ToLower(env("ATRIUM_DB_DRIVER", "sqlite")),
-		DBDSN:            env("ATRIUM_DB_DSN", "atrium.db"),
-		BcryptCost:       12,
-		SessionTTL:       30 * 24 * time.Hour,
-		CookieSecure:     false,
-		LogLevel:         slog.LevelInfo,
-		PluginsDir:       env("ATRIUM_PLUGINS_DIR", "plugins"),
-		PluginDataDir:    env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
-		PluginTimeout:    3 * time.Second,
-		FilesDir:         env("ATRIUM_FILES_DIR", "data/files"),
-		FilesDriver:      strings.ToLower(env("ATRIUM_FILES_DRIVER", "local")),
-		S3Bucket:         os.Getenv("ATRIUM_S3_BUCKET"),
-		S3Region:         env("ATRIUM_S3_REGION", "us-east-1"),
-		S3Endpoint:       os.Getenv("ATRIUM_S3_ENDPOINT"),
-		S3Prefix:         env("ATRIUM_S3_PREFIX", "atrium"),
-		S3AccessKeyID:    os.Getenv("ATRIUM_S3_ACCESS_KEY_ID"),
-		S3SecretKey:      os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
-		ImageMaxDim:      1600,
-		ImageThumbDim:    320,
-		SMTPHost:         os.Getenv("ATRIUM_SMTP_HOST"),
-		SMTPPort:         587,
-		SMTPUsername:     os.Getenv("ATRIUM_SMTP_USERNAME"),
-		SMTPPassword:     os.Getenv("ATRIUM_SMTP_PASSWORD"),
-		SMTPFrom:         env("ATRIUM_SMTP_FROM", "no-reply@localhost"),
-		PublicURL:        env("ATRIUM_PUBLIC_URL", "http://localhost:8080"),
-		OIDCIssuer:       os.Getenv("ATRIUM_OIDC_ISSUER"),
-		OIDCClientID:     os.Getenv("ATRIUM_OIDC_CLIENT_ID"),
-		OIDCClientSecret: os.Getenv("ATRIUM_OIDC_CLIENT_SECRET"),
-		OIDCRedirectURL:  os.Getenv("ATRIUM_OIDC_REDIRECT_URL"),
-		OIDCLabel:        env("ATRIUM_OIDC_LABEL", "SSO"),
-		AuthRateLimit:    60,
-		BackupDir:        env("ATRIUM_BACKUP_DIR", "backups"),
-		BackupInterval:   24 * time.Hour,
-		BackupRetention:  7,
-		JobsPollInterval: time.Minute,
-		ScimToken:        os.Getenv("ATRIUM_SCIM_TOKEN"),
-		SAMLIDPMetadata:  os.Getenv("ATRIUM_SAML_IDP_METADATA"),
-		SAMLKeyFile:      os.Getenv("ATRIUM_SAML_SP_KEY_FILE"),
-		SAMLCertFile:     os.Getenv("ATRIUM_SAML_SP_CERT_FILE"),
-		SAMLLabel:        env("ATRIUM_SAML_LABEL", "SAML"),
+		Addr:                  env("ATRIUM_ADDR", ":8080"),
+		DBDriver:              strings.ToLower(env("ATRIUM_DB_DRIVER", "sqlite")),
+		DBDSN:                 env("ATRIUM_DB_DSN", "atrium.db"),
+		BcryptCost:            12,
+		SessionTTL:            30 * 24 * time.Hour,
+		CookieSecure:          false,
+		LogLevel:              slog.LevelInfo,
+		PluginsDir:            env("ATRIUM_PLUGINS_DIR", "plugins"),
+		PluginDataDir:         env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
+		PluginTimeout:         3 * time.Second,
+		PluginTrustedKeys:     env("ATRIUM_PLUGIN_TRUSTED_KEYS", ""),
+		PluginSignaturePolicy: strings.ToLower(env("ATRIUM_PLUGIN_SIGNATURE_POLICY", "optional")),
+		FilesDir:              env("ATRIUM_FILES_DIR", "data/files"),
+		FilesDriver:           strings.ToLower(env("ATRIUM_FILES_DRIVER", "local")),
+		S3Bucket:              os.Getenv("ATRIUM_S3_BUCKET"),
+		S3Region:              env("ATRIUM_S3_REGION", "us-east-1"),
+		S3Endpoint:            os.Getenv("ATRIUM_S3_ENDPOINT"),
+		S3Prefix:              env("ATRIUM_S3_PREFIX", "atrium"),
+		S3AccessKeyID:         os.Getenv("ATRIUM_S3_ACCESS_KEY_ID"),
+		S3SecretKey:           os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
+		ImageMaxDim:           1600,
+		ImageThumbDim:         320,
+		SMTPHost:              os.Getenv("ATRIUM_SMTP_HOST"),
+		SMTPPort:              587,
+		SMTPUsername:          os.Getenv("ATRIUM_SMTP_USERNAME"),
+		SMTPPassword:          os.Getenv("ATRIUM_SMTP_PASSWORD"),
+		SMTPFrom:              env("ATRIUM_SMTP_FROM", "no-reply@localhost"),
+		PublicURL:             env("ATRIUM_PUBLIC_URL", "http://localhost:8080"),
+		OIDCIssuer:            os.Getenv("ATRIUM_OIDC_ISSUER"),
+		OIDCClientID:          os.Getenv("ATRIUM_OIDC_CLIENT_ID"),
+		OIDCClientSecret:      os.Getenv("ATRIUM_OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:       os.Getenv("ATRIUM_OIDC_REDIRECT_URL"),
+		OIDCLabel:             env("ATRIUM_OIDC_LABEL", "SSO"),
+		AuthRateLimit:         60,
+		BackupDir:             env("ATRIUM_BACKUP_DIR", "backups"),
+		BackupInterval:        24 * time.Hour,
+		BackupRetention:       7,
+		JobsPollInterval:      time.Minute,
+		ScimToken:             os.Getenv("ATRIUM_SCIM_TOKEN"),
+		SAMLIDPMetadata:       os.Getenv("ATRIUM_SAML_IDP_METADATA"),
+		SAMLKeyFile:           os.Getenv("ATRIUM_SAML_SP_KEY_FILE"),
+		SAMLCertFile:          os.Getenv("ATRIUM_SAML_SP_CERT_FILE"),
+		SAMLLabel:             env("ATRIUM_SAML_LABEL", "SAML"),
 	}
 
 	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
@@ -286,6 +290,15 @@ func (c Config) validateCore() error {
 	}
 	if c.PluginTimeout <= 0 {
 		return fmt.Errorf("plugin timeout must be positive")
+	}
+	switch c.PluginSignaturePolicy {
+	case "", "optional":
+	case "require":
+		if strings.TrimSpace(c.PluginTrustedKeys) == "" {
+			return fmt.Errorf("plugin trusted keys must be set when signature policy is require")
+		}
+	default:
+		return fmt.Errorf("unsupported plugin signature policy %q (want optional or require)", c.PluginSignaturePolicy)
 	}
 	return nil
 }

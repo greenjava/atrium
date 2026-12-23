@@ -407,7 +407,11 @@
     "pluginSaveSettings": "Enregistrer les paramètres",
     "pluginSecretSet": "Enregistré — laissez vide pour conserver",
     "pluginSecretClear": "Effacer la valeur enregistrée",
-    "pluginNumberInvalid": "Saisissez un nombre valide."
+    "pluginNumberInvalid": "Saisissez un nombre valide.",
+    "pluginSignature": "Signature",
+    "pluginSignature_verified": "vérifiée",
+    "pluginSignature_unsigned": "non signé",
+    "pluginSignature_invalid": "invalide"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",

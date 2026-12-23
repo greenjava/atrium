@@ -311,6 +311,11 @@ export interface PluginSetting {
   max_length?: number;
 }
 
+export interface PluginSignature {
+  state: 'verified' | 'unsigned' | 'invalid' | string;
+  key_id?: string;
+}
+
 export interface PluginInfo {
   id: string;
   name: string;
@@ -322,6 +327,7 @@ export interface PluginInfo {
   events?: string[];
   actions?: PluginAction[];
   settings?: PluginSetting[];
+  signature?: PluginSignature;
   status: string;
   error?: string;
 }

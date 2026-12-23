@@ -162,10 +162,12 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	}
 
 	pluginRuntime, err := plugin.Load(ctx, plugin.Options{
-		Dir:     cfg.PluginsDir,
-		DataDir: cfg.PluginDataDir,
-		Timeout: cfg.PluginTimeout,
-		Logger:  logger,
+		Dir:              cfg.PluginsDir,
+		DataDir:          cfg.PluginDataDir,
+		Timeout:          cfg.PluginTimeout,
+		Logger:           logger,
+		TrustedKeys:      cfg.PluginTrustedKeys,
+		RequireSignature: cfg.PluginSignaturePolicy == "require",
 	})
 	if err != nil {
 		_ = db.Close()

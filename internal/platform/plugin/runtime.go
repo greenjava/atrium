@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,30 +43,35 @@ var (
 // Info describes a discovered plugin, valid or invalid.
 type Info struct {
 	Manifest
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
+	Status    string         `json:"status"`
+	Error     string         `json:"error,omitempty"`
+	Signature *SignatureInfo `json:"signature,omitempty"`
 }
 
 // Options configures plugin loading.
 type Options struct {
-	Dir     string
-	DataDir string
-	Timeout time.Duration
-	Logger  *slog.Logger
+	Dir              string
+	DataDir          string
+	Timeout          time.Duration
+	Logger           *slog.Logger
+	TrustedKeys      string
+	RequireSignature bool
 }
 
 // Runtime loads and executes WASM plugins in a sandboxed wazero runtime.
 type Runtime struct {
-	dir      string
-	dataDir  string
-	timeout  time.Duration
-	logger   *slog.Logger
-	wasm     wazero.Runtime
-	http     *httpGateway
-	mu       sync.RWMutex
-	entries  []*entry
-	loaded   map[string]*entry
-	settings map[string]map[string]any
+	dir              string
+	dataDir          string
+	timeout          time.Duration
+	logger           *slog.Logger
+	wasm             wazero.Runtime
+	http             *httpGateway
+	trustedKeys      map[string]ed25519.PublicKey
+	requireSignature bool
+	mu               sync.RWMutex
+	entries          []*entry
+	loaded           map[string]*entry
+	settings         map[string]map[string]any
 }
 
 type entry struct {
@@ -145,6 +151,13 @@ func Load(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	trustedKeys, err := ParseTrustedKeys(opts.TrustedKeys)
+	if err != nil {
+		return nil, fmt.Errorf("plugin: trusted keys: %w", err)
+	}
+	if opts.RequireSignature && len(trustedKeys) == 0 {
+		return nil, errors.New("plugin: signature required but no trusted keys are configured")
+	}
 	wasmRuntime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(defaultMemory).
@@ -155,13 +168,15 @@ func Load(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 
 	rt := &Runtime{
-		dir:      opts.Dir,
-		dataDir:  opts.DataDir,
-		timeout:  opts.Timeout,
-		logger:   opts.Logger,
-		wasm:     wasmRuntime,
-		http:     newHTTPGateway(),
-		settings: map[string]map[string]any{},
+		dir:              opts.Dir,
+		dataDir:          opts.DataDir,
+		timeout:          opts.Timeout,
+		logger:           opts.Logger,
+		wasm:             wasmRuntime,
+		http:             newHTTPGateway(),
+		trustedKeys:      trustedKeys,
+		requireSignature: opts.RequireSignature,
+		settings:         map[string]map[string]any{},
 	}
 	if err := rt.registerHostFunctions(ctx); err != nil {
 		_ = wasmRuntime.Close(ctx)
@@ -202,17 +217,21 @@ func (r *Runtime) scan(ctx context.Context) ([]*entry, map[string]*entry, error)
 }
 
 func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[string]*entry, dirName, pluginDir string) {
-	fail := func(id string, err error) {
+	failWithSignature := func(id string, err error, signature *SignatureInfo) {
 		if id == "" {
 			id = dirName
 		}
 		info := Info{
-			Manifest: Manifest{ID: id, Name: id},
-			Status:   StatusInvalid,
-			Error:    err.Error(),
+			Manifest:  Manifest{ID: id, Name: id},
+			Status:    StatusInvalid,
+			Error:     err.Error(),
+			Signature: signature,
 		}
 		*entries = append(*entries, &entry{info: info, dir: pluginDir})
 		r.logger.Warn("invalid plugin", "plugin", id, "error", err)
+	}
+	fail := func(id string, err error) {
+		failWithSignature(id, err, nil)
 	}
 
 	manifest, err := LoadManifest(pluginDir)
@@ -222,6 +241,11 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 	}
 	if _, exists := loaded[manifest.ID]; exists {
 		fail(manifest.ID, errors.New("duplicate plugin id"))
+		return
+	}
+	signature, err := VerifyBundle(pluginDir, r.trustedKeys, r.requireSignature)
+	if err != nil {
+		failWithSignature(manifest.ID, err, signature)
 		return
 	}
 	wasmPath := filepath.Join(pluginDir, filepath.FromSlash(filepath.ToSlash(filepath.Clean(manifest.Entrypoint))))
@@ -258,8 +282,9 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 	}
 	e := &entry{
 		info: Info{
-			Manifest: manifest,
-			Status:   StatusLoaded,
+			Manifest:  manifest,
+			Status:    StatusLoaded,
+			Signature: signature,
 		},
 		compiled: compiled,
 		dir:      pluginDir,

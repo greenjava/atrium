@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -67,6 +70,10 @@ Usage:
   atrium migrate                 apply database migrations and exit
   atrium create-admin [flags]    create or promote an organization owner
   atrium plugins list            list discovered WebAssembly plugins
+  atrium plugins keygen -key-id ID -output FILE
+                                 generate an Ed25519 plugin signing key
+  atrium plugins sign -dir DIR -key FILE
+                                 write plugin.sig for a plugin directory
   atrium backup create [-output FILE]
   atrium backup inspect FILE
   atrium backup restore FILE
@@ -85,6 +92,8 @@ Environment:
   ATRIUM_PLUGINS_DIR          plugin directory (default plugins)
   ATRIUM_PLUGIN_DATA_DIR      plugin storage root (default plugin-data)
   ATRIUM_PLUGIN_TIMEOUT_MS    timeout per plugin call (default 3000)
+  ATRIUM_PLUGIN_TRUSTED_KEYS  comma-separated key_id=base64 Ed25519 public keys
+  ATRIUM_PLUGIN_SIGNATURE_POLICY optional or require (default optional)
   ATRIUM_FILES_DIR            local upload directory (default data/files)
   ATRIUM_FILES_DRIVER         local or s3 (default local)
   ATRIUM_S3_BUCKET            S3 bucket (required when driver is s3)
@@ -409,18 +418,36 @@ func jobsCommand(args []string) error {
 }
 
 func pluginsCommand(args []string) error {
-	if len(args) == 0 || args[0] != "list" {
-		return fmt.Errorf("usage: atrium plugins list")
+	if len(args) == 0 {
+		return fmt.Errorf("usage: atrium plugins <list|keygen|sign>")
 	}
+	switch args[0] {
+	case "list":
+		if len(args) > 1 {
+			return fmt.Errorf("plugins list takes no arguments")
+		}
+		return pluginsList()
+	case "keygen":
+		return pluginsKeygen(args[1:])
+	case "sign":
+		return pluginsSign(args[1:])
+	default:
+		return fmt.Errorf("unknown plugins subcommand %q", args[0])
+	}
+}
+
+func pluginsList() error {
 	cfg, logger, err := loadConfig()
 	if err != nil {
 		return err
 	}
 	runtime, err := plugin.Load(context.Background(), plugin.Options{
-		Dir:     cfg.PluginsDir,
-		DataDir: cfg.PluginDataDir,
-		Timeout: cfg.PluginTimeout,
-		Logger:  logger,
+		Dir:              cfg.PluginsDir,
+		DataDir:          cfg.PluginDataDir,
+		Timeout:          cfg.PluginTimeout,
+		Logger:           logger,
+		TrustedKeys:      cfg.PluginTrustedKeys,
+		RequireSignature: cfg.PluginSignaturePolicy == "require",
 	})
 	if err != nil {
 		return err
@@ -431,5 +458,56 @@ func pluginsCommand(args []string) error {
 		return err
 	}
 	fmt.Println(string(out))
+	return nil
+}
+
+func pluginsKeygen(args []string) error {
+	fs := flag.NewFlagSet("plugins keygen", flag.ContinueOnError)
+	keyID := fs.String("key-id", "", "signing key id")
+	output := fs.String("output", "", "private key output file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *keyID == "" || *output == "" {
+		return fmt.Errorf("plugins keygen requires -key-id and -output")
+	}
+	if err := plugin.ValidateKeyID(*keyID); err != nil {
+		return err
+	}
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return fmt.Errorf("generate Ed25519 key: %w", err)
+	}
+	if err := plugin.WritePrivateKeyFile(*output, *keyID, privateKey); err != nil {
+		return err
+	}
+	fmt.Printf("private key saved to %s (keep it secret; file mode 0600)\n", *output)
+	fmt.Printf("ATRIUM_PLUGIN_TRUSTED_KEYS=%s=%s\n", *keyID, plugin.PublicKeyString(publicKey))
+	return nil
+}
+
+func pluginsSign(args []string) error {
+	fs := flag.NewFlagSet("plugins sign", flag.ContinueOnError)
+	dir := fs.String("dir", "", "plugin directory")
+	keyPath := fs.String("key", "", "private key file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *keyPath == "" {
+		return fmt.Errorf("plugins sign requires -dir and -key")
+	}
+	keyID, privateKey, err := plugin.ReadPrivateKeyFile(*keyPath)
+	if err != nil {
+		return err
+	}
+	if _, err := plugin.LoadManifest(*dir); err != nil {
+		return fmt.Errorf("validate plugin manifest: %w", err)
+	}
+	sig, err := plugin.SignBundle(*dir, keyID, privateKey)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("signed %s with key %s (%d files -> %s)\n", *dir, sig.KeyID, len(sig.Files),
+		filepath.Join(*dir, plugin.SignatureFileName))
 	return nil
 }

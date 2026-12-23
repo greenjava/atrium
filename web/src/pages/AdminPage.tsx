@@ -995,9 +995,26 @@ export function AdminPage() {
                   </span>
                   {plugin.description && <p className="muted">{plugin.description}</p>}
                 </div>
-                <span className={plugin.status === 'loaded' ? 'badge badge-accent' : 'badge'}>
-                  {t('admin.status')}: {plugin.status}
-                </span>
+                <div className="form-actions">
+                  {plugin.signature && (
+                    <span
+                      className={
+                        plugin.signature.state === 'verified' ? 'badge badge-accent' : 'badge'
+                      }
+                    >
+                      {t('admin.pluginSignature')}:{' '}
+                      {t(
+                        `admin.pluginSignature_${plugin.signature.state}`,
+                        undefined,
+                        plugin.signature.state,
+                      )}
+                      {plugin.signature.key_id ? ` (${plugin.signature.key_id})` : ''}
+                    </span>
+                  )}
+                  <span className={plugin.status === 'loaded' ? 'badge badge-accent' : 'badge'}>
+                    {t('admin.status')}: {plugin.status}
+                  </span>
+                </div>
               </div>
               {plugin.error && <p className="alert alert-error">{plugin.error}</p>}
               <p className="metadata">

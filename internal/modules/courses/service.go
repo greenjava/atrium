@@ -14,6 +14,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/authz"
+	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
@@ -563,6 +564,31 @@ func (s *Service) Unenrol(ctx context.Context, p auth.Principal, courseID, userI
 		Metadata: map[string]any{"course_id": courseID},
 	})
 	return nil
+}
+
+// CheckAccess implements courseaccess.Checker for other modules.
+func (s *Service) CheckAccess(ctx context.Context, p auth.Principal, courseID string) (courseaccess.CourseRef, error) {
+	course, err := s.getCourse(ctx, p, courseID)
+	if err != nil {
+		if errors.Is(err, ErrCourseNotFound) {
+			return courseaccess.CourseRef{}, courseaccess.ErrNotFound
+		}
+		return courseaccess.CourseRef{}, err
+	}
+	manage, enrolled, err := s.access(ctx, p, course.ID)
+	if err != nil {
+		return courseaccess.CourseRef{}, err
+	}
+	if !manage && !enrolled {
+		return courseaccess.CourseRef{}, courseaccess.ErrForbidden
+	}
+	return courseaccess.CourseRef{
+		ID:        course.ID,
+		OrgID:     course.OrgID,
+		Title:     course.Title,
+		CanManage: manage,
+		Enrolled:  enrolled,
+	}, nil
 }
 
 func (s *Service) getCourse(ctx context.Context, p auth.Principal, courseID string) (Course, error) {

@@ -80,6 +80,51 @@ export interface CourseDetail extends CourseSummary {
   enrolments?: Enrolment[];
 }
 
+export interface Announcement {
+  id: string;
+  course_id: string;
+  author_id: string;
+  author_name: string;
+  title: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Submission {
+  assignment_id: string;
+  user_id: string;
+  content: string;
+  submitted_at: string;
+  updated_at: string;
+  grade: number | null;
+  feedback: string;
+  graded_at: string;
+  graded_by: string;
+  email?: string;
+  display_name?: string;
+}
+
+export interface Assignment {
+  id: string;
+  course_id: string;
+  title: string;
+  description: string;
+  due_at: string;
+  max_score: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  can_manage: boolean;
+  my_submission?: Submission;
+  submission_count: number;
+  graded_count: number;
+}
+
+export interface AssignmentDetail extends Assignment {
+  submissions?: Submission[];
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -106,7 +151,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   skipUnauthorized?: boolean;
 }
@@ -194,4 +239,30 @@ export const api = {
     request<Enrolment>(`/courses/${courseId}/enrolments`, { method: 'POST', body: input }),
   unenrol: (courseId: string, userId: string) =>
     request<void>(`/courses/${courseId}/enrolments/${userId}`, { method: 'DELETE' }),
+  listAnnouncements: (courseId: string) =>
+    request<{ announcements: Announcement[] }>(`/courses/${courseId}/announcements`),
+  createAnnouncement: (courseId: string, input: { title: string; body: string }) =>
+    request<Announcement>(`/courses/${courseId}/announcements`, { method: 'POST', body: input }),
+  updateAnnouncement: (id: string, input: { title?: string; body?: string }) =>
+    request<Announcement>(`/announcements/${id}`, { method: 'PATCH', body: input }),
+  deleteAnnouncement: (id: string) => request<void>(`/announcements/${id}`, { method: 'DELETE' }),
+  listAssignments: (courseId: string) =>
+    request<{ assignments: Assignment[] }>(`/courses/${courseId}/assignments`),
+  createAssignment: (
+    courseId: string,
+    input: { title: string; description: string; due_at: string; max_score: number },
+  ) => request<Assignment>(`/courses/${courseId}/assignments`, { method: 'POST', body: input }),
+  getAssignment: (id: string) => request<AssignmentDetail>(`/assignments/${id}`),
+  updateAssignment: (
+    id: string,
+    input: { title?: string; description?: string; due_at?: string; max_score?: number },
+  ) => request<Assignment>(`/assignments/${id}`, { method: 'PATCH', body: input }),
+  deleteAssignment: (id: string) => request<void>(`/assignments/${id}`, { method: 'DELETE' }),
+  submitAssignment: (id: string, input: { content: string }) =>
+    request<Submission>(`/assignments/${id}/submission`, { method: 'PUT', body: input }),
+  gradeSubmission: (assignmentId: string, userId: string, input: { grade: number; feedback: string }) =>
+    request<Submission>(`/assignments/${assignmentId}/submissions/${userId}/grade`, {
+      method: 'POST',
+      body: input,
+    }),
 };

@@ -9,6 +9,7 @@ The first milestone implements the core platform:
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page and URL resources;
+- course announcements and assignments with text submissions, grades and feedback;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
 - a React + TypeScript single-page application embedded in the binary;
 - English and French UI with a translation parity test;
@@ -141,6 +142,7 @@ internal/platform     shared infrastructure and contracts (no feature logic)
   auth                request principal context
   authz               roles and capability matrix
   config              environment configuration
+  courseaccess        cross-module course authorization contract
   database            connection, migrations, dialect helpers
   directory           cross-module user lookup contract
   httpapi             JSON helpers, errors, middleware
@@ -152,6 +154,8 @@ internal/modules
   identity            users, sessions, password authentication
   orgs                organizations and memberships
   courses             courses, sections, enrolments, resources
+  announcements       course announcements
+  assignments         assignments, submissions and grading
   audit               audit event storage and read API
   plugins             plugin listing and action HTTP endpoints
 examples/plugins      example WASM plugins (source + built plugin.wasm)
@@ -212,9 +216,9 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: assignments and submissions, gradebook, forums, quiz engine and
-question bank, notifications, file uploads/S3, groups and cohorts, course
-completion, reporting, LTI 1.3, SSO (OIDC/SAML) and SCIM.
+Near term: richer assignments (file submissions, rubrics, late policies), gradebook,
+forums, quiz engine and question bank, notifications, file uploads/S3, groups and
+cohorts, course completion, reporting, LTI 1.3, SSO (OIDC/SAML) and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

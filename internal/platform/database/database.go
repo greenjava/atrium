@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -156,8 +155,8 @@ type Migration struct {
 	SQL     string
 }
 
-// Migrate applies pending migrations in order. Each migration runs in a
-// transaction together with its schema_migrations record.
+// Migrate applies pending migrations in the order provided. Each migration
+// runs in a transaction together with its schema_migrations record.
 func Migrate(ctx context.Context, db *DB, migrations []Migration) error {
 	if _, err := db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -170,17 +169,11 @@ func Migrate(ctx context.Context, db *DB, migrations []Migration) error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	sorted := make([]Migration, len(migrations))
-	copy(sorted, migrations)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].Module != sorted[j].Module {
-			return sorted[i].Module < sorted[j].Module
-		}
-		return sorted[i].Version < sorted[j].Version
-	})
+	ordered := make([]Migration, len(migrations))
+	copy(ordered, migrations)
 
 	seen := map[string]bool{}
-	for _, m := range sorted {
+	for _, m := range ordered {
 		key := fmt.Sprintf("%s/%d", m.Module, m.Version)
 		if seen[key] {
 			return fmt.Errorf("duplicate migration %s", key)

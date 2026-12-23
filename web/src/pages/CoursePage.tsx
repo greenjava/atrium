@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, ApiError, type CourseDetail, type Resource, type ResourceType } from '../api';
+import { api, ApiError, type Announcement, type Assignment, type CourseDetail, type Resource, type ResourceType } from '../api';
+import { AssignmentCard } from '../components/AssignmentCard';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
 
 export function CoursePage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
   const [detail, setDetail] = useState<CourseDetail | null>(null);
+  const [announcements, setAnnouncements] = useState<Announcement[] | null>(null);
+  const [assignments, setAssignments] = useState<Assignment[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | Error | null>(null);
 
@@ -23,13 +26,25 @@ export function CoursePage() {
   const [enrolRole, setEnrolRole] = useState<'student' | 'teacher'>('student');
   const [editTitle, setEditTitle] = useState('');
   const [editSummary, setEditSummary] = useState('');
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [assignTitle, setAssignTitle] = useState('');
+  const [assignDescription, setAssignDescription] = useState('');
+  const [assignDueAt, setAssignDueAt] = useState('');
+  const [assignMaxScore, setAssignMaxScore] = useState('100');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
     try {
       const data = await api.getCourse(id);
+      const [annData, assignData] = await Promise.all([
+        api.listAnnouncements(id),
+        api.listAssignments(id),
+      ]);
       setDetail(data);
+      setAnnouncements(annData.announcements);
+      setAssignments(assignData.assignments);
       setEditTitle(data.title);
       setEditSummary(data.summary);
       setError(null);
@@ -125,6 +140,51 @@ export function CoursePage() {
     void run(() => api.updateCourse(id, { title: editTitle, summary: editSummary }));
   };
 
+  const createAnnouncement = (event: FormEvent) => {
+    event.preventDefault();
+    if (!id) return;
+    void run(
+      () => api.createAnnouncement(id, { title: annTitle, body: annBody }),
+      () => {
+        setAnnTitle('');
+        setAnnBody('');
+      },
+    );
+  };
+
+  const deleteAnnouncement = (announcementId: string) => {
+    if (!window.confirm(t('announcements.deleteConfirm'))) return;
+    void run(() => api.deleteAnnouncement(announcementId));
+  };
+
+  const createAssignment = (event: FormEvent) => {
+    event.preventDefault();
+    if (!id) return;
+    const dueAt = assignDueAt ? new Date(assignDueAt).toISOString() : '';
+    void run(
+      () =>
+        api.createAssignment(id, {
+          title: assignTitle,
+          description: assignDescription,
+          due_at: dueAt,
+          max_score: Number(assignMaxScore),
+        }),
+      () => {
+        setAssignTitle('');
+        setAssignDescription('');
+        setAssignDueAt('');
+        setAssignMaxScore('100');
+      },
+    );
+  };
+
+  const formatDate = (iso: string) => {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  };
+
   const deleteCourse = () => {
     if (!id) return;
     if (!window.confirm(t('course.deleteConfirm'))) return;
@@ -200,6 +260,131 @@ export function CoursePage() {
           </form>
         </section>
       )}
+
+      <section aria-labelledby="announcements-heading" className="stack">
+        <h2 id="announcements-heading">{t('announcements.title')}</h2>
+        {announcements !== null && announcements.length === 0 && (
+          <p className="muted">{t('announcements.empty')}</p>
+        )}
+        {(announcements ?? []).map((announcement) => (
+          <article key={announcement.id} className="card announcement-card">
+            <div className="assignment-head">
+              <div>
+                <h3>{announcement.title}</h3>
+                <p className="metadata">
+                  {announcement.author_name || announcement.author_id} · {formatDate(announcement.created_at)}
+                </p>
+              </div>
+              {detail.can_manage && (
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  disabled={busy}
+                  onClick={() => deleteAnnouncement(announcement.id)}
+                >
+                  {t('announcements.delete')}
+                </button>
+              )}
+            </div>
+            <p className="resource-content">{announcement.body}</p>
+          </article>
+        ))}
+        {detail.can_manage && (
+          <form className="card form" onSubmit={createAnnouncement}>
+            <h3>{t('announcements.add')}</h3>
+            <label className="field">
+              <span>{t('announcements.titleLabel')}</span>
+              <input
+                required
+                maxLength={200}
+                value={annTitle}
+                onChange={(event) => setAnnTitle(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>{t('announcements.bodyLabel')}</span>
+              <textarea
+                required
+                rows={3}
+                maxLength={20000}
+                value={annBody}
+                onChange={(event) => setAnnBody(event.target.value)}
+              />
+            </label>
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {t('announcements.submit')}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      <section aria-labelledby="assignments-heading" className="stack">
+        <h2 id="assignments-heading">{t('assignments.title')}</h2>
+        {assignments !== null && assignments.length === 0 && (
+          <p className="muted">{t('assignments.empty')}</p>
+        )}
+        {(assignments ?? []).map((assignment) => (
+          <AssignmentCard
+            key={assignment.id}
+            assignment={assignment}
+            canSubmit={detail.enrolled}
+            onChanged={load}
+            formatDate={formatDate}
+          />
+        ))}
+        {detail.can_manage && (
+          <form className="card form" onSubmit={createAssignment}>
+            <h3>{t('assignments.add')}</h3>
+            <label className="field">
+              <span>{t('assignments.titleLabel')}</span>
+              <input
+                required
+                maxLength={200}
+                value={assignTitle}
+                onChange={(event) => setAssignTitle(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>{t('assignments.descriptionLabel')}</span>
+              <textarea
+                rows={3}
+                maxLength={10000}
+                value={assignDescription}
+                onChange={(event) => setAssignDescription(event.target.value)}
+              />
+            </label>
+            <div className="form-grid two-col-compact">
+              <label className="field">
+                <span>{t('assignments.dueLabel')}</span>
+                <input
+                  type="datetime-local"
+                  value={assignDueAt}
+                  onChange={(event) => setAssignDueAt(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>{t('assignments.maxScoreLabel')}</span>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  value={assignMaxScore}
+                  onChange={(event) => setAssignMaxScore(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {t('assignments.submit')}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
 
       <section aria-labelledby="sections-heading" className="stack">
         <h2 id="sections-heading">{t('course.sections')}</h2>

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jwaechter/atrium/internal/modules/announcements"
+	"github.com/jwaechter/atrium/internal/modules/assignments"
 	"github.com/jwaechter/atrium/internal/modules/audit"
 	"github.com/jwaechter/atrium/internal/modules/courses"
 	"github.com/jwaechter/atrium/internal/modules/identity"
@@ -59,6 +61,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		identity.Manifest(),
 		audit.Manifest(),
 		courses.Manifest(),
+		announcements.Manifest(),
+		assignments.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -71,11 +75,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		return nil, err
 	}
 
-	migrations := make([]database.Migration, 0, 4)
+	migrations := make([]database.Migration, 0, 6)
 	migrations = append(migrations, orgs.Migrations()...)
 	migrations = append(migrations, identity.Migrations()...)
 	migrations = append(migrations, audit.Migrations()...)
 	migrations = append(migrations, courses.Migrations()...)
+	migrations = append(migrations, announcements.Migrations()...)
+	migrations = append(migrations, assignments.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -97,6 +103,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
 	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder)
+	announcementsSvc := announcements.NewService(db, coursesSvc, identitySvc, recorder)
+	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder)
 
 	a := &App{
 		DB:            db,
@@ -114,6 +122,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	coursesHandler := courses.NewHandler(coursesSvc)
 	auditHandler := audit.NewHandler(auditSvc)
 	pluginsHandler := pluginsmod.NewHandler(pluginRuntime)
+	announcementsHandler := announcements.NewHandler(announcementsSvc)
+	assignmentsHandler := assignments.NewHandler(assignmentsSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -123,6 +133,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	coursesHandler.RegisterRoutes(mux, a.requireAuth)
 	auditHandler.RegisterRoutes(mux, a.requireAuth)
 	pluginsHandler.RegisterRoutes(mux, a.requireAuth)
+	announcementsHandler.RegisterRoutes(mux, a.requireAuth)
+	assignmentsHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

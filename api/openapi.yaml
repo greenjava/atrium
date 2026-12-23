@@ -352,6 +352,288 @@ paths:
                       $ref: '#/components/schemas/AuditEvent'
         '403':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/announcements:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course announcements (newest first)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Announcements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [announcements]
+                properties:
+                  announcements:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Announcement'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Post an announcement (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAnnouncementInput'
+      responses:
+        '201':
+          description: Announcement created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Announcement'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /announcements/{announcementId}:
+    parameters:
+      - name: announcementId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update an announcement (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAnnouncementInput'
+      responses:
+        '200':
+          description: Updated announcement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Announcement'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete an announcement (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/assignments:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course assignments with own submission and manager counters
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Assignments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assignments]
+                properties:
+                  assignments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Assignment'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create an assignment (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssignmentInput'
+      responses:
+        '201':
+          description: Assignment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /assignments/{assignmentId}:
+    parameters:
+      - name: assignmentId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get an assignment; managers receive all submissions with user info
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Assignment detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Update an assignment (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAssignmentInput'
+      responses:
+        '200':
+          description: Updated assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assignment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete an assignment and its submissions (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /assignments/{assignmentId}/submission:
+    parameters:
+      - name: assignmentId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Create or replace the caller's submission; resubmitting clears any grade
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 50000
+      responses:
+        '200':
+          description: Saved submission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Submission'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /assignments/{assignmentId}/submissions/{userId}/grade:
+    parameters:
+      - name: assignmentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Grade a submission with feedback (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grade]
+              properties:
+                grade:
+                  type: integer
+                  minimum: 0
+                feedback:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '200':
+          description: Graded submission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Submission'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /plugins:
     get:
       summary: List discovered WebAssembly plugins and their status
@@ -709,6 +991,154 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Enrolment'
+    Announcement:
+      type: object
+      required: [id, course_id, author_id, author_name, title, body, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        author_id:
+          type: string
+        author_name:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    CreateAnnouncementInput:
+      type: object
+      required: [title, body]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 20000
+    UpdateAnnouncementInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 20000
+    Submission:
+      type: object
+      required: [assignment_id, user_id, content, submitted_at, updated_at, feedback, graded_at, graded_by]
+      properties:
+        assignment_id:
+          type: string
+        user_id:
+          type: string
+        content:
+          type: string
+        submitted_at:
+          type: string
+        updated_at:
+          type: string
+        grade:
+          type: integer
+          nullable: true
+        feedback:
+          type: string
+        graded_at:
+          type: string
+        graded_by:
+          type: string
+        email:
+          type: string
+        display_name:
+          type: string
+    Assignment:
+      type: object
+      required: [id, course_id, title, description, due_at, max_score, created_by, created_at, updated_at,
+        can_manage, submission_count, graded_count]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        due_at:
+          type: string
+          description: RFC3339 UTC timestamp or empty when no due date is set
+        max_score:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        can_manage:
+          type: boolean
+        my_submission:
+          $ref: '#/components/schemas/Submission'
+        submission_count:
+          type: integer
+        graded_count:
+          type: integer
+    AssignmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Assignment'
+        - type: object
+          properties:
+            submissions:
+              type: array
+              items:
+                $ref: '#/components/schemas/Submission'
+    CreateAssignmentInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 10000
+        due_at:
+          type: string
+          description: RFC3339 date or empty
+        max_score:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 100
+    UpdateAssignmentInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 10000
+        due_at:
+          type: string
+        max_score:
+          type: integer
+          minimum: 1
+          maximum: 1000
     PluginInfo:
       type: object
       required: [id, name, version, api_version, status]

@@ -95,6 +95,10 @@ func (c *testClient) patch(path string, payload any) response {
 	return c.do(http.MethodPatch, path, payload, true, nil)
 }
 
+func (c *testClient) put(path string, payload any) response {
+	return c.do(http.MethodPut, path, payload, true, nil)
+}
+
 func (c *testClient) delete(path string) response {
 	return c.do(http.MethodDelete, path, nil, true, nil)
 }
@@ -220,7 +224,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -556,6 +560,174 @@ func TestPluginHTTPActionsAndEvents(t *testing.T) {
 	data, _ := last["data"].(map[string]any)
 	if data["title"] != "Math" {
 		t.Fatalf("event metadata missing: %+v", last)
+	}
+}
+
+func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "History"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	expectStatus(t, bobMe, http.StatusOK)
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+
+	// A user who is not enrolled cannot read announcements or assignments.
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/announcements"), http.StatusForbidden)
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/assignments"), http.StatusForbidden)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/announcements", map[string]any{
+		"title": "No", "body": "No",
+	}), http.StatusForbidden)
+
+	enrol := alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	})
+	expectStatus(t, enrol, http.StatusCreated)
+
+	// Announcements.
+	ann := alice.post("/api/v1/courses/"+courseID+"/announcements", map[string]any{
+		"title": "Welcome", "body": "First class tomorrow",
+	})
+	expectStatus(t, ann, http.StatusCreated)
+	annID, _ := ann.data["id"].(string)
+	if annID == "" || ann.data["author_name"] != "Alice" {
+		t.Fatalf("unexpected announcement: %s", ann.raw)
+	}
+	bobAnns := bob.get("/api/v1/courses/" + courseID + "/announcements")
+	expectStatus(t, bobAnns, http.StatusOK)
+	anns, _ := bobAnns.data["announcements"].([]any)
+	if len(anns) != 1 || anns[0].(map[string]any)["title"] != "Welcome" {
+		t.Fatalf("unexpected announcements: %s", bobAnns.raw)
+	}
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/announcements", map[string]any{
+		"title": "No", "body": "No",
+	}), http.StatusForbidden)
+	expectStatus(t, bob.patch("/api/v1/announcements/"+annID, map[string]any{"title": "No"}), http.StatusForbidden)
+	patched := alice.patch("/api/v1/announcements/"+annID, map[string]any{"title": "Welcome!"})
+	expectStatus(t, patched, http.StatusOK)
+	if patched.data["title"] != "Welcome!" {
+		t.Fatalf("unexpected patch: %s", patched.raw)
+	}
+
+	// Assignments.
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Essay", "description": "Write a page", "due_at": "2026-12-31T12:00:00Z", "max_score": 20,
+	})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	if assignmentID == "" || assignment.data["max_score"] != float64(20) {
+		t.Fatalf("unexpected assignment: %s", assignment.raw)
+	}
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "No", "max_score": 10,
+	}), http.StatusForbidden)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/assignments", nil), http.StatusBadRequest)
+
+	bobList := bob.get("/api/v1/courses/" + courseID + "/assignments")
+	expectStatus(t, bobList, http.StatusOK)
+	items, _ := bobList.data["assignments"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected one assignment: %s", bobList.raw)
+	}
+	first := items[0].(map[string]any)
+	if first["can_manage"] != false || first["title"] != "Essay" {
+		t.Fatalf("unexpected student assignment: %+v", first)
+	}
+	if _, exists := first["my_submission"]; exists {
+		t.Fatalf("unexpected submission before submit: %+v", first)
+	}
+
+	submit := bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "My answer"})
+	expectStatus(t, submit, http.StatusOK)
+	if submit.data["content"] != "My answer" || submit.data["display_name"] != "Bob" {
+		t.Fatalf("unexpected submission: %s", submit.raw)
+	}
+
+	bobDetail := bob.get("/api/v1/assignments/" + assignmentID)
+	expectStatus(t, bobDetail, http.StatusOK)
+	if bobDetail.data["can_manage"] != false {
+		t.Fatalf("student should not manage: %s", bobDetail.raw)
+	}
+	if _, hasSubmissions := bobDetail.data["submissions"]; hasSubmissions {
+		t.Fatalf("student must not see all submissions: %s", bobDetail.raw)
+	}
+
+	aliceDetail := alice.get("/api/v1/assignments/" + assignmentID)
+	expectStatus(t, aliceDetail, http.StatusOK)
+	submissions, _ := aliceDetail.data["submissions"].([]any)
+	if len(submissions) != 1 {
+		t.Fatalf("expected manager to see submission: %s", aliceDetail.raw)
+	}
+	if submissions[0].(map[string]any)["email"] != "bob@example.com" {
+		t.Fatalf("missing student info: %s", aliceDetail.raw)
+	}
+
+	expectStatus(t, bob.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 10, "feedback": "Nope",
+	}), http.StatusForbidden)
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 25, "feedback": "Too high",
+	}), http.StatusBadRequest)
+	graded := alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 17, "feedback": "Good work",
+	})
+	expectStatus(t, graded, http.StatusOK)
+	if graded.data["grade"] != float64(17) || graded.data["feedback"] != "Good work" {
+		t.Fatalf("unexpected grade: %s", graded.raw)
+	}
+
+	bobList = bob.get("/api/v1/courses/" + courseID + "/assignments")
+	expectStatus(t, bobList, http.StatusOK)
+	items, _ = bobList.data["assignments"].([]any)
+	mySub, _ := items[0].(map[string]any)["my_submission"].(map[string]any)
+	if mySub["grade"] != float64(17) || mySub["feedback"] != "Good work" {
+		t.Fatalf("student should see grade: %s", bobList.raw)
+	}
+
+	expectStatus(t, bob.delete("/api/v1/assignments/"+assignmentID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/assignments/"+assignmentID), http.StatusNoContent)
+	expectStatus(t, alice.delete("/api/v1/announcements/"+annID), http.StatusNoContent)
+	bobAnns = bob.get("/api/v1/courses/" + courseID + "/announcements")
+	expectStatus(t, bobAnns, http.StatusOK)
+	if anns, _ := bobAnns.data["announcements"].([]any); len(anns) != 0 {
+		t.Fatalf("announcements not deleted: %s", bobAnns.raw)
+	}
+
+	// Deleting a course cascades its assignments.
+	second := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Second"})
+	expectStatus(t, second, http.StatusCreated)
+	secondID, _ := second.data["id"].(string)
+	expectStatus(t, alice.delete("/api/v1/courses/"+courseID), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/assignments/"+secondID), http.StatusNotFound)
+
+	// Audit trail contains the new actions.
+	auditResp := alice.get("/api/v1/audit/events")
+	expectStatus(t, auditResp, http.StatusOK)
+	events, _ := auditResp.data["events"].([]any)
+	seen := map[string]bool{}
+	for _, event := range events {
+		if action, ok := event.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{"announcement.created", "announcement.updated", "announcement.deleted",
+		"assignment.created", "submission.submitted", "submission.graded", "assignment.deleted"} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
 	}
 }
 

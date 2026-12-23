@@ -75,6 +75,7 @@ Environment:
   ATRIUM_PLUGINS_DIR          plugin directory (default plugins)
   ATRIUM_PLUGIN_DATA_DIR      plugin storage root (default plugin-data)
   ATRIUM_PLUGIN_TIMEOUT_MS    timeout per plugin call (default 3000)
+  ATRIUM_FILES_DIR            uploaded file storage directory (default data/files)
 `, version.Version)
 }
 

@@ -1,8 +1,13 @@
 package courses
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +16,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/filestore"
 	"github.com/jwaechter/atrium/internal/platform/testutil"
 )
 
@@ -60,6 +66,7 @@ type courseEnv struct {
 	recorder *captureAudit
 	users    fakeUsers
 	orgs     fakeOrgs
+	store    *filestore.Store
 	owner    auth.Principal
 	teacher  auth.Principal
 	student  auth.Principal
@@ -84,12 +91,17 @@ func newCourseEnv(t *testing.T) *courseEnv {
 		"org2": {"owner": true},
 	}}
 	recorder := &captureAudit{}
-	svc := NewService(db, users, orgs, recorder)
+	store, err := filestore.New(filepath.Join(t.TempDir(), "files"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(db, users, orgs, recorder, store)
 	return &courseEnv{
 		svc:      svc,
 		recorder: recorder,
 		users:    users,
 		orgs:     orgs,
+		store:    store,
 		owner:    testutil.Principal("owner", "org1", authz.RoleOwner),
 		teacher:  testutil.Principal("teacher", "org1", authz.RoleTeacher),
 		student:  testutil.Principal("student", "org1", authz.RoleStudent),
@@ -480,7 +492,11 @@ func TestSectionsAndResources(t *testing.T) {
 
 func TestServiceAuditDefaultsToNopAndClock(t *testing.T) {
 	db := testutil.DB(t, Migrations()...)
-	svc := NewService(db, fakeUsers{}, fakeOrgs{}, nil)
+	store, err := filestore.New(filepath.Join(t.TempDir(), "files"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(db, fakeUsers{}, fakeOrgs{}, nil, store)
 	if svc.now == nil {
 		t.Fatal("clock should be initialized")
 	}
@@ -488,3 +504,125 @@ func TestServiceAuditDefaultsToNopAndClock(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestUploadImageResource(t *testing.T) {
+	env := newCourseEnv(t)
+	ctx := context.Background()
+	course, err := env.svc.Create(ctx, env.teacher, CreateCourseInput{Title: "Course"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := env.svc.Create(ctx, env.teacher, CreateCourseInput{Title: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro := course.Sections[0]
+	data := testPNG(t)
+
+	if _, err := env.svc.UploadImageResource(ctx, env.student, course.ID, UploadImageInput{
+		SectionID: intro.ID, Title: "Pic", FileName: "pic.png", Data: data,
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+	cases := []struct {
+		name  string
+		input UploadImageInput
+		field string
+	}{
+		{"empty title", UploadImageInput{SectionID: intro.ID, Title: " ", FileName: "pic.png", Data: data}, "title"},
+		{"empty file", UploadImageInput{SectionID: intro.ID, Title: "Pic", FileName: "pic.png"}, "file"},
+		{"invalid image", UploadImageInput{SectionID: intro.ID, Title: "Pic", FileName: "bad.png", Data: []byte("not an image")}, "file"},
+		{"too large", UploadImageInput{SectionID: intro.ID, Title: "Pic", FileName: "big.png", Data: bytes.Repeat([]byte("a"), maxImageBytes+1)}, "file"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := env.svc.UploadImageResource(ctx, env.teacher, course.ID, tc.input)
+			var validation *ValidationError
+			if !errors.As(err, &validation) || validation.Fields[tc.field] == "" {
+				t.Fatalf("expected validation on %s, got %v", tc.field, err)
+			}
+		})
+	}
+	if _, err := env.svc.UploadImageResource(ctx, env.teacher, course.ID, UploadImageInput{
+		SectionID: other.Sections[0].ID, Title: "Pic", FileName: "pic.png", Data: data,
+	}); !errors.Is(err, ErrSectionNotFound) {
+		t.Fatalf("expected ErrSectionNotFound, got %v", err)
+	}
+
+	resource, err := env.svc.UploadImageResource(ctx, env.teacher, course.ID, UploadImageInput{
+		SectionID: intro.ID, Title: "  Diagram  ", FileName: "photo.png", Data: data,
+	})
+	if err != nil {
+		t.Fatalf("UploadImageResource: %v", err)
+	}
+	if resource.Type != ResourceTypeImage || resource.Title != "Diagram" || resource.MimeType != "image/png" ||
+		resource.FileName != "photo.png" || resource.FileSize != len(data) || resource.Position != 1 ||
+		resource.Content != "" || resource.URL != "" {
+		t.Fatalf("unexpected image resource: %+v", resource)
+	}
+
+	// Not yet enrolled: forbidden. Managers always have access.
+	if _, _, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden before enrolment, got %v", err)
+	}
+	if _, err := env.svc.Enrol(ctx, env.teacher, course.ID, EnrolInput{Email: "student@example.com", Role: CourseRoleStudent}); err != nil {
+		t.Fatal(err)
+	}
+	res, reader, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID)
+	if err != nil {
+		t.Fatalf("GetImage: %v", err)
+	}
+	got := make([]byte, len(data))
+	if _, err := reader.Read(got); err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	if res.MimeType != "image/png" || !bytes.Equal(got, data) {
+		t.Fatalf("unexpected image stream")
+	}
+
+	// Non-image resources cannot be fetched as images.
+	page, err := env.svc.AddResource(ctx, env.teacher, course.ID, CreateResourceInput{
+		SectionID: intro.ID, Type: ResourceTypePage, Title: "Page", Content: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, page.ID); !errors.Is(err, ErrResourceNotFound) {
+		t.Fatalf("expected ErrResourceNotFound for page resource, got %v", err)
+	}
+	if err := env.svc.DeleteResource(ctx, env.teacher, course.ID, resource.ID); err != nil {
+		t.Fatalf("DeleteResource: %v", err)
+	}
+	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, resource.ID); !errors.Is(err, ErrResourceNotFound) {
+		t.Fatalf("expected ErrResourceNotFound after delete, got %v", err)
+	}
+	if _, err := env.store.Open(ctx, resource.ID); err == nil {
+		t.Fatal("image file should be deleted")
+	}
+
+	// Deleting a course deletes its image files.
+	second, err := env.svc.UploadImageResource(ctx, env.teacher, course.ID, UploadImageInput{
+		SectionID: intro.ID, Title: "Second", FileName: "second.png", Data: data,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.Delete(ctx, env.teacher, course.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.Open(ctx, second.ID); err == nil {
+		t.Fatal("course deletion should remove image files")
+	}
+}

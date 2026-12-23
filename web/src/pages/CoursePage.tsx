@@ -30,6 +30,7 @@ export function CoursePage() {
   const [resourceTitle, setResourceTitle] = useState('');
   const [resourceContent, setResourceContent] = useState('');
   const [resourceURL, setResourceURL] = useState('');
+  const [resourceFile, setResourceFile] = useState<File | null>(null);
   const [enrolEmail, setEnrolEmail] = useState('');
   const [enrolRole, setEnrolRole] = useState<'student' | 'teacher'>('student');
   const [editTitle, setEditTitle] = useState('');
@@ -109,6 +110,21 @@ export function CoursePage() {
   const addResource = (event: FormEvent) => {
     event.preventDefault();
     if (!id || !selectedSectionId) return;
+    if (resourceType === 'image') {
+      if (!resourceFile) return;
+      const formData = new FormData();
+      formData.append('section_id', selectedSectionId);
+      formData.append('title', resourceTitle);
+      formData.append('file', resourceFile);
+      void run(
+        () => api.uploadImageResource(id, formData),
+        () => {
+          setResourceTitle('');
+          setResourceFile(null);
+        },
+      );
+      return;
+    }
     const input =
       resourceType === 'page'
         ? {
@@ -415,7 +431,9 @@ export function CoursePage() {
                   <li key={resource.id} className="resource-item">
                     <div className="resource-head">
                       <span className="badge">
-                        {resource.type === 'page' ? t('course.typePage') : t('course.typeURL')}
+                        {resource.type === 'page' && t('course.typePage')}
+                        {resource.type === 'url' && t('course.typeURL')}
+                        {resource.type === 'image' && t('course.typeImage')}
                       </span>
                       <strong>{resource.title}</strong>
                       {detail.can_manage && (
@@ -444,6 +462,14 @@ export function CoursePage() {
                       >
                         {resource.url}
                       </a>
+                    )}
+                    {resource.type === 'image' && (
+                      <img
+                        className="resource-image"
+                        src={`/api/v1/courses/${detail.id}/resources/${resource.id}/image`}
+                        alt={resource.title}
+                        loading="lazy"
+                      />
                     )}
                   </li>
                 ))}
@@ -501,6 +527,7 @@ export function CoursePage() {
                 >
                   <option value="page">{t('course.typePage')}</option>
                   <option value="url">{t('course.typeURL')}</option>
+                  <option value="image">{t('course.typeImage')}</option>
                 </select>
               </label>
               <label className="field">
@@ -523,7 +550,7 @@ export function CoursePage() {
                     onChange={(event) => setResourceContent(event.target.value)}
                   />
                 </label>
-              ) : (
+              ) : resourceType === 'url' ? (
                 <label className="field">
                   <span>{t('course.url')}</span>
                   <input
@@ -533,6 +560,17 @@ export function CoursePage() {
                     value={resourceURL}
                     onChange={(event) => setResourceURL(event.target.value)}
                   />
+                </label>
+              ) : (
+                <label className="field">
+                  <span>{t('course.imageFileLabel')}</span>
+                  <input
+                    required
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    onChange={(event) => setResourceFile(event.target.files?.[0] ?? null)}
+                  />
+                  <span className="hint">{t('course.imageHint')}</span>
                 </label>
               )}
               <div className="form-actions">

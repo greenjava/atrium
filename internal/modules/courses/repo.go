@@ -173,7 +173,8 @@ func (r *repository) InsertSection(ctx context.Context, q database.Querier, s Se
 
 func (r *repository) ListResources(ctx context.Context, courseID string) ([]Resource, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, section_id, type, title, content, url, position, created_by, created_at, updated_at
+		`SELECT id, course_id, section_id, type, title, content, url, mime_type, file_name, file_size,
+		        position, created_by, created_at, updated_at
 		 FROM resources WHERE course_id = ? ORDER BY position, created_at`), courseID)
 	if err != nil {
 		return nil, fmt.Errorf("courses: list resources: %w", err)
@@ -183,6 +184,7 @@ func (r *repository) ListResources(ctx context.Context, courseID string) ([]Reso
 	for rows.Next() {
 		var res Resource
 		if err := rows.Scan(&res.ID, &res.CourseID, &res.SectionID, &res.Type, &res.Title, &res.Content, &res.URL,
+			&res.MimeType, &res.FileName, &res.FileSize,
 			&res.Position, &res.CreatedBy, &res.CreatedAt, &res.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("courses: scan resource: %w", err)
 		}
@@ -197,9 +199,11 @@ func (r *repository) ListResources(ctx context.Context, courseID string) ([]Reso
 func (r *repository) GetResource(ctx context.Context, courseID, resourceID string) (Resource, error) {
 	var res Resource
 	err := r.db.QueryRowContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, section_id, type, title, content, url, position, created_by, created_at, updated_at
+		`SELECT id, course_id, section_id, type, title, content, url, mime_type, file_name, file_size,
+		        position, created_by, created_at, updated_at
 		 FROM resources WHERE id = ? AND course_id = ?`), resourceID, courseID).
 		Scan(&res.ID, &res.CourseID, &res.SectionID, &res.Type, &res.Title, &res.Content, &res.URL,
+			&res.MimeType, &res.FileName, &res.FileSize,
 			&res.Position, &res.CreatedBy, &res.CreatedAt, &res.UpdatedAt)
 	if database.IsNoRows(err) {
 		return Resource{}, ErrResourceNotFound
@@ -221,10 +225,12 @@ func (r *repository) NextResourcePosition(ctx context.Context, q database.Querie
 
 func (r *repository) InsertResource(ctx context.Context, q database.Querier, res Resource) error {
 	if _, err := q.ExecContext(ctx, r.db.Rebind(
-		`INSERT INTO resources (id, course_id, section_id, type, title, content, url, position, created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		res.ID, res.CourseID, res.SectionID, res.Type, res.Title, res.Content, res.URL, res.Position,
-		res.CreatedBy, res.CreatedAt, res.UpdatedAt); err != nil {
+		`INSERT INTO resources (id, course_id, section_id, type, title, content, url, mime_type, file_name, file_size,
+		                        position, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		res.ID, res.CourseID, res.SectionID, res.Type, res.Title, res.Content, res.URL,
+		res.MimeType, res.FileName, res.FileSize,
+		res.Position, res.CreatedBy, res.CreatedAt, res.UpdatedAt); err != nil {
 		return fmt.Errorf("courses: insert resource: %w", err)
 	}
 	return nil

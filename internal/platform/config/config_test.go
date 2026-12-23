@@ -17,6 +17,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGINS_DIR", "")
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "")
+	t.Setenv("ATRIUM_FILES_DIR", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -34,6 +35,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.PluginsDir != "plugins" || cfg.PluginDataDir != "plugin-data" || cfg.PluginTimeout != 3*time.Second {
 		t.Fatalf("unexpected plugin defaults: %+v", cfg)
 	}
+	if cfg.FilesDir != "data/files" {
+		t.Fatalf("unexpected files default: %q", cfg.FilesDir)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -47,6 +51,7 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGINS_DIR", "/srv/atrium/plugins")
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "/var/lib/atrium/plugin-data")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "1500")
+	t.Setenv("ATRIUM_FILES_DIR", "/var/lib/atrium/files")
 
 	cfg, err := Load()
 	if err != nil {
@@ -60,6 +65,9 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.PluginsDir != "/srv/atrium/plugins" || cfg.PluginDataDir != "/var/lib/atrium/plugin-data" || cfg.PluginTimeout != 1500*time.Millisecond {
 		t.Fatalf("unexpected plugin overrides: %+v", cfg)
+	}
+	if cfg.FilesDir != "/var/lib/atrium/files" {
+		t.Fatalf("unexpected files override: %q", cfg.FilesDir)
 	}
 }
 
@@ -91,7 +99,7 @@ func TestLoadErrors(t *testing.T) {
 func TestValidate(t *testing.T) {
 	valid := Config{
 		Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour,
-		PluginsDir: "plugins", PluginDataDir: "plugin-data", PluginTimeout: time.Second,
+		PluginsDir: "plugins", PluginDataDir: "plugin-data", PluginTimeout: time.Second, FilesDir: "data/files",
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)

@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -103,6 +107,48 @@ func (c *testClient) delete(path string) response {
 	return c.do(http.MethodDelete, path, nil, true, nil)
 }
 
+func (c *testClient) upload(path, sectionID, title, filename string, data []byte) response {
+	c.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("section_id", sectionID); err != nil {
+		c.t.Fatal(err)
+	}
+	if err := mw.WriteField("title", title); err != nil {
+		c.t.Fatal(err)
+	}
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if _, err := part.Write(data); err != nil {
+		c.t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.base+path, &buf)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", c.csrf)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := response{status: resp.StatusCode, raw: raw}
+	if len(raw) > 0 && strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		_ = json.Unmarshal(raw, &out.data)
+	}
+	return out
+}
+
 func (c *testClient) setCSRF(resp response) {
 	c.t.Helper()
 	token, _ := resp.data["csrf_token"].(string)
@@ -139,6 +185,7 @@ func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Se
 		PluginsDir:    pluginsDir,
 		PluginDataDir: filepath.Join(t.TempDir(), "plugin-data"),
 		PluginTimeout: 3 * time.Second,
+		FilesDir:      filepath.Join(t.TempDir(), "files"),
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	application, err := New(context.Background(), cfg, logger)
@@ -920,6 +967,113 @@ func TestQuizzesFlow(t *testing.T) {
 		"question.created", "quiz.created", "quiz.questions.updated",
 		"quiz.attempt.submitted", "quiz.deleted", "question.deleted",
 	} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
+	}
+}
+
+func testImagePNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{B: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImageResourceFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	created := alice.post("/api/v1/courses", map[string]any{"title": "Biology"})
+	expectStatus(t, created, http.StatusCreated)
+	courseID, _ := created.data["id"].(string)
+	sections, _ := created.data["sections"].([]any)
+	sectionID, _ := sections[0].(map[string]any)["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+
+	imageBytes := testImagePNG(t)
+	invalid := alice.upload("/api/v1/courses/"+courseID+"/resources/image", sectionID, "Bad", "bad.txt", []byte("not an image"))
+	expectStatus(t, invalid, http.StatusBadRequest)
+	if fields := errorFields(t, invalid); fields["file"] == nil {
+		t.Fatalf("expected file validation error: %s", invalid.raw)
+	}
+	forbidden := bob.upload("/api/v1/courses/"+courseID+"/resources/image", sectionID, "Nope", "x.png", imageBytes)
+	expectStatus(t, forbidden, http.StatusForbidden)
+
+	uploaded := alice.upload("/api/v1/courses/"+courseID+"/resources/image", sectionID, "Diagram", "diagram.png", imageBytes)
+	expectStatus(t, uploaded, http.StatusCreated)
+	resourceID, _ := uploaded.data["id"].(string)
+	if uploaded.data["type"] != "image" || uploaded.data["mime_type"] != "image/png" ||
+		uploaded.data["file_name"] != "diagram.png" || uploaded.data["file_size"] != float64(len(imageBytes)) {
+		t.Fatalf("unexpected image resource: %s", uploaded.raw)
+	}
+
+	imagePath := "/api/v1/courses/" + courseID + "/resources/" + resourceID + "/image"
+	expectStatus(t, bob.get(imagePath), http.StatusForbidden)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	courseDetail := bob.get("/api/v1/courses/" + courseID)
+	expectStatus(t, courseDetail, http.StatusOK)
+	resources, _ := courseDetail.data["resources"].([]any)
+	if len(resources) != 1 || resources[0].(map[string]any)["type"] != "image" ||
+		resources[0].(map[string]any)["mime_type"] != "image/png" {
+		t.Fatalf("image resource missing from course: %s", courseDetail.raw)
+	}
+	imageResp := bob.get(imagePath)
+	expectStatus(t, imageResp, http.StatusOK)
+	if !bytes.Equal(imageResp.raw, imageBytes) {
+		t.Fatalf("image bytes mismatch: got %d want %d", len(imageResp.raw), len(imageBytes))
+	}
+	if ct := imageResp.data; ct != nil {
+		t.Fatal("binary response should not be parsed as JSON")
+	}
+	// Check content type through a raw request.
+	req, err := http.NewRequest(http.MethodGet, server.URL+imagePath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "image/*")
+	rawResp, err := bob.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rawResp.Body.Close()
+	if ct := rawResp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("content type = %q", ct)
+	}
+	if disp := rawResp.Header.Get("Content-Disposition"); !strings.Contains(disp, "diagram.png") {
+		t.Fatalf("content disposition = %q", disp)
+	}
+
+	expectStatus(t, alice.delete("/api/v1/courses/"+courseID+"/resources/"+resourceID), http.StatusNoContent)
+	expectStatus(t, bob.get(imagePath), http.StatusNotFound)
+
+	auditResp := alice.get("/api/v1/audit/events")
+	expectStatus(t, auditResp, http.StatusOK)
+	events, _ := auditResp.data["events"].([]any)
+	seen := map[string]bool{}
+	for _, event := range events {
+		if action, ok := event.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{"resource.created", "resource.deleted"} {
 		if !seen[want] {
 			t.Errorf("missing audit action %q", want)
 		}

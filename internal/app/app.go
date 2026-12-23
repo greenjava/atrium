@@ -22,6 +22,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/filestore"
 	"github.com/jwaechter/atrium/internal/platform/httpapi"
 	"github.com/jwaechter/atrium/internal/platform/module"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
@@ -100,12 +101,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		_ = db.Close()
 		return nil, err
 	}
+	fileStore, err := filestore.New(cfg.FilesDir)
+	if err != nil {
+		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+		_ = db.Close()
+		return nil, err
+	}
 
 	orgsSvc := orgs.NewService(db)
 	auditSvc := audit.NewService(db)
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
-	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder)
+	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore)
 	announcementsSvc := announcements.NewService(db, coursesSvc, identitySvc, recorder)
 	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder)
 	quizzesSvc := quizzes.NewService(db, coursesSvc, identitySvc, recorder)

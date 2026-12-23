@@ -267,6 +267,83 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/resources/image:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Upload an image resource (course manager, max 5 MiB)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [section_id, title, file]
+              properties:
+                section_id:
+                  type: string
+                title:
+                  type: string
+                  maxLength: 200
+                file:
+                  type: string
+                  format: binary
+                  description: PNG, JPEG, GIF or WebP image
+      responses:
+        '201':
+          description: Image resource created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/resources/{resourceId}/image:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+      - name: resourceId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Download an image resource (enrolled users and course managers)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Image bytes
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/enrolments:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -1243,13 +1320,19 @@ components:
           type: string
         type:
           type: string
-          enum: [page, url]
+          enum: [page, url, image]
         title:
           type: string
         content:
           type: string
         url:
           type: string
+        mime_type:
+          type: string
+        file_name:
+          type: string
+        file_size:
+          type: integer
         position:
           type: integer
         created_by:

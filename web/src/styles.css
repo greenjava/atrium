@@ -549,6 +549,15 @@ a:focus-visible {
   word-break: break-all;
 }
 
+.resource-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-top: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .two-col {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

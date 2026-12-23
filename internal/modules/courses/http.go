@@ -2,11 +2,16 @@ package courses
 
 import (
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/httpapi"
 )
+
+const maxImageRequestBytes = maxImageBytes + (1 << 20)
 
 // Handler exposes course HTTP endpoints.
 type Handler struct {
@@ -27,6 +32,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("DELETE /api/v1/courses/{id}", mw(http.HandlerFunc(h.remove)))
 	mux.Handle("POST /api/v1/courses/{id}/sections", mw(http.HandlerFunc(h.createSection)))
 	mux.Handle("POST /api/v1/courses/{id}/resources", mw(http.HandlerFunc(h.createResource)))
+	mux.Handle("POST /api/v1/courses/{id}/resources/image", mw(http.HandlerFunc(h.uploadImage)))
+	mux.Handle("GET /api/v1/courses/{id}/resources/{resourceID}/image", mw(http.HandlerFunc(h.image)))
 	mux.Handle("DELETE /api/v1/courses/{id}/resources/{resourceID}", mw(http.HandlerFunc(h.removeResource)))
 	mux.Handle("POST /api/v1/courses/{id}/enrolments", mw(http.HandlerFunc(h.enrol)))
 	mux.Handle("DELETE /api/v1/courses/{id}/enrolments/{userID}", mw(http.HandlerFunc(h.unenrol)))
@@ -156,6 +163,72 @@ func (h *Handler) createResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.JSON(w, http.StatusCreated, resource)
+}
+
+func (h *Handler) uploadImage(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxImageRequestBytes)
+	if err := r.ParseMultipartForm(1 << 20); err != nil { //nolint:gosec // body size is bounded by MaxBytesReader above
+		if httpapi.IsTooLarge(err) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body is too large", nil)
+			return
+		}
+		httpapi.BadRequest(w, "validation_error", "Validation failed",
+			map[string]string{"file": "multipart form with section_id, title and file is required"})
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpapi.BadRequest(w, "validation_error", "Validation failed", map[string]string{"file": "is required"})
+		return
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxImageBytes+1))
+	if err != nil {
+		httpapi.BadRequest(w, "validation_error", "Validation failed", map[string]string{"file": "could not be read"})
+		return
+	}
+	if len(data) > maxImageBytes {
+		httpapi.BadRequest(w, "validation_error", "Validation failed", map[string]string{"file": "must be at most 5 MiB"})
+		return
+	}
+	resource, err := h.svc.UploadImageResource(r.Context(), p, r.PathValue("id"), UploadImageInput{
+		SectionID: r.FormValue("section_id"),
+		Title:     r.FormValue("title"),
+		FileName:  header.Filename,
+		Data:      data,
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, resource)
+}
+
+func (h *Handler) image(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	res, reader, err := h.svc.GetImage(r.Context(), p, r.PathValue("id"), r.PathValue("resourceID"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	defer func() { _ = reader.Close() }()
+	w.Header().Set("Content-Type", res.MimeType)
+	w.Header().Set("Content-Length", strconv.Itoa(res.FileSize))
+	disposition := mime.FormatMediaType("inline", map[string]string{"filename": res.FileName})
+	if disposition == "" {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, reader)
 }
 
 func (h *Handler) removeResource(w http.ResponseWriter, r *http.Request) {

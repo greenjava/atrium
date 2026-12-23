@@ -8,7 +8,7 @@ The first milestone implements the core platform:
 
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
 - one organization with owner / teacher / student roles and a capability matrix;
-- courses, sections, enrolments by email, page and URL resources;
+- courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, grades and feedback;
 - question bank and multiple-choice quizzes with auto-graded attempts and results;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
@@ -80,6 +80,7 @@ for the frontend to work. Open <http://localhost:5173> during development.
 | `ATRIUM_PLUGINS_DIR` | `plugins` | Directory scanned for WebAssembly plugins (restart to reload) |
 | `ATRIUM_PLUGIN_DATA_DIR` | `plugin-data` | Per-plugin persistent storage directory (`/data` in WASM) |
 | `ATRIUM_PLUGIN_TIMEOUT_MS` | `3000` | Timeout per plugin invocation |
+| `ATRIUM_FILES_DIR` | `data/files` | Local storage directory for uploaded image resources |
 
 Commands:
 
@@ -146,6 +147,7 @@ internal/platform     shared infrastructure and contracts (no feature logic)
   courseaccess        cross-module course authorization contract
   database            connection, migrations, dialect helpers
   directory           cross-module user lookup contract
+  filestore           local binary file storage (image resources)
   httpapi             JSON helpers, errors, middleware
   idgen               UUIDs and random tokens
   module              module manifest registry
@@ -228,6 +230,9 @@ risk; they do not replace code review for security and business logic.
   text options only, and has no partial credit or image attachments yet.
   Question bank, quiz editing and results are manageable via API/UI; question
   editing in the UI is limited to create/delete while PUT update exists in API.
+- Image resources support PNG, JPEG, GIF and WebP up to 5 MiB, stored locally
+  under `ATRIUM_FILES_DIR`; there is no S3/object storage backend or image
+  resizing yet.
 
 ## Roadmap
 

@@ -22,6 +22,7 @@ type Config struct {
 	PluginsDir    string
 	PluginDataDir string
 	PluginTimeout time.Duration
+	FilesDir      string
 }
 
 // Load builds a Config from the process environment.
@@ -37,6 +38,7 @@ func Load() (Config, error) {
 		PluginsDir:    env("ATRIUM_PLUGINS_DIR", "plugins"),
 		PluginDataDir: env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
 		PluginTimeout: 3 * time.Second,
+		FilesDir:      env("ATRIUM_FILES_DIR", "data/files"),
 	}
 
 	if raw := os.Getenv("ATRIUM_BCRYPT_COST"); raw != "" {
@@ -112,6 +114,9 @@ func (c Config) Validate() error {
 	}
 	if c.PluginTimeout <= 0 {
 		return fmt.Errorf("plugin timeout must be positive")
+	}
+	if strings.TrimSpace(c.FilesDir) == "" {
+		return fmt.Errorf("files directory must not be empty")
 	}
 	return nil
 }

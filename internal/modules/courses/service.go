@@ -6,7 +6,11 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,9 +33,19 @@ const (
 
 // Resource types.
 const (
-	ResourceTypePage = "page"
-	ResourceTypeURL  = "url"
+	ResourceTypePage  = "page"
+	ResourceTypeURL   = "url"
+	ResourceTypeImage = "image"
 )
+
+const maxImageBytes = 5 << 20
+
+var allowedImageMimes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/gif":  true,
+	"image/webp": true,
+}
 
 // Sentinel errors.
 var (
@@ -55,6 +69,21 @@ type OrgMembership interface {
 	IsMember(ctx context.Context, orgID, userID string) (bool, error)
 }
 
+// FileStore stores binary resource files.
+type FileStore interface {
+	Save(ctx context.Context, key string, data []byte) error
+	Open(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
+}
+
+// UploadImageInput is the payload for uploading an image resource.
+type UploadImageInput struct {
+	SectionID string
+	Title     string
+	FileName  string
+	Data      []byte
+}
+
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
@@ -70,16 +99,18 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
-		panic(fmt.Sprintf("courses: read migration: %v", err))
+		panic(fmt.Sprintf("courses: read migration 0001: %v", err))
 	}
-	return []database.Migration{{
-		Module:  "courses",
-		Version: 1,
-		Name:    "init",
-		SQL:     string(sql),
-	}}
+	second, err := migrationsFS.ReadFile("migrations/0002_image_resources.sql")
+	if err != nil {
+		panic(fmt.Sprintf("courses: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "courses", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "courses", Version: 2, Name: "image_resources", SQL: string(second)},
+	}
 }
 
 // Course is a course belonging to an organization.
@@ -118,6 +149,9 @@ type Resource struct {
 	Title     string `json:"title"`
 	Content   string `json:"content,omitempty"`
 	URL       string `json:"url,omitempty"`
+	MimeType  string `json:"mime_type,omitempty"`
+	FileName  string `json:"file_name,omitempty"`
+	FileSize  int    `json:"file_size,omitempty"`
 	Position  int    `json:"position"`
 	CreatedBy string `json:"created_by"`
 	CreatedAt string `json:"created_at"`
@@ -183,11 +217,12 @@ type Service struct {
 	users directory.Users
 	orgs  OrgMembership
 	audit audit.Recorder
+	files FileStore
 	now   func() time.Time
 }
 
 // NewService returns a courses service.
-func NewService(db *database.DB, users directory.Users, orgs OrgMembership, recorder audit.Recorder) *Service {
+func NewService(db *database.DB, users directory.Users, orgs OrgMembership, recorder audit.Recorder, files FileStore) *Service {
 	if recorder == nil {
 		recorder = audit.NopRecorder{}
 	}
@@ -197,6 +232,7 @@ func NewService(db *database.DB, users directory.Users, orgs OrgMembership, reco
 		users: users,
 		orgs:  orgs,
 		audit: recorder,
+		files: files,
 		now:   time.Now,
 	}
 }
@@ -353,8 +389,19 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, courseID string)
 	if err := s.requireManage(ctx, p, courseID); err != nil {
 		return err
 	}
+	resources, err := s.repo.ListResources(ctx, courseID)
+	if err != nil {
+		return err
+	}
 	if err := s.repo.DeleteCourse(ctx, courseID); err != nil {
 		return err
+	}
+	if s.files != nil {
+		for _, res := range resources {
+			if res.Type == ResourceTypeImage {
+				_ = s.files.Delete(ctx, res.ID)
+			}
+		}
 	}
 	_ = s.audit.Record(ctx, audit.Event{
 		OrgID: p.OrgID, ActorID: p.UserID, Action: "course.deleted", TargetType: "course", TargetID: courseID,
@@ -479,17 +526,151 @@ func (s *Service) DeleteResource(ctx context.Context, p auth.Principal, courseID
 	if err := s.requireManage(ctx, p, courseID); err != nil {
 		return err
 	}
-	if _, err := s.repo.GetResource(ctx, courseID, resourceID); err != nil {
+	res, err := s.repo.GetResource(ctx, courseID, resourceID)
+	if err != nil {
 		return err
 	}
 	if err := s.repo.DeleteResource(ctx, courseID, resourceID); err != nil {
 		return err
+	}
+	if res.Type == ResourceTypeImage && s.files != nil {
+		_ = s.files.Delete(ctx, res.ID)
 	}
 	_ = s.audit.Record(ctx, audit.Event{
 		OrgID: p.OrgID, ActorID: p.UserID, Action: "resource.deleted", TargetType: "resource", TargetID: resourceID,
 		Metadata: map[string]any{"course_id": courseID},
 	})
 	return nil
+}
+
+// UploadImageResource stores an uploaded image and creates an image resource.
+func (s *Service) UploadImageResource(ctx context.Context, p auth.Principal, courseID string, in UploadImageInput) (Resource, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return Resource{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return Resource{}, err
+	}
+	if s.files == nil {
+		return Resource{}, fmt.Errorf("courses: image storage is not configured")
+	}
+	if _, err := s.repo.GetSection(ctx, courseID, in.SectionID); err != nil {
+		return Resource{}, err
+	}
+	title := strings.TrimSpace(in.Title)
+	fields := map[string]string{}
+	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
+		fields["title"] = "must be between 1 and 200 characters"
+	}
+	mimeType := ""
+	switch {
+	case len(in.Data) == 0:
+		fields["file"] = "is required"
+	case len(in.Data) > maxImageBytes:
+		fields["file"] = "must be at most 5 MiB"
+	default:
+		mimeType = http.DetectContentType(in.Data)
+		if !allowedImageMimes[mimeType] {
+			fields["file"] = "must be a JPEG, PNG, GIF or WebP image"
+		}
+	}
+	if len(fields) > 0 {
+		return Resource{}, &ValidationError{Fields: fields}
+	}
+	fileName := sanitizeFileName(in.FileName, mimeType)
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	resource := Resource{
+		ID:        idgen.New(),
+		CourseID:  courseID,
+		SectionID: in.SectionID,
+		Type:      ResourceTypeImage,
+		Title:     title,
+		MimeType:  mimeType,
+		FileName:  fileName,
+		FileSize:  len(in.Data),
+		CreatedBy: p.UserID,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.files.Save(ctx, resource.ID, in.Data); err != nil {
+		return Resource{}, fmt.Errorf("courses: save image: %w", err)
+	}
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		pos, err := s.repo.NextResourcePosition(ctx, tx, in.SectionID)
+		if err != nil {
+			return err
+		}
+		resource.Position = pos
+		return s.repo.InsertResource(ctx, tx, resource)
+	})
+	if err != nil {
+		_ = s.files.Delete(ctx, resource.ID)
+		return Resource{}, err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "resource.created", TargetType: "resource", TargetID: resource.ID,
+		Metadata: map[string]any{"course_id": courseID, "title": resource.Title, "type": resource.Type},
+	})
+	return resource, nil
+}
+
+// GetImage opens an image resource for a course reader.
+func (s *Service) GetImage(ctx context.Context, p auth.Principal, courseID, resourceID string) (Resource, io.ReadCloser, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return Resource{}, nil, err
+	}
+	manage, enrolled, err := s.access(ctx, p, courseID)
+	if err != nil {
+		return Resource{}, nil, err
+	}
+	if !manage && !enrolled {
+		return Resource{}, nil, ErrForbidden
+	}
+	if s.files == nil {
+		return Resource{}, nil, fmt.Errorf("courses: image storage is not configured")
+	}
+	res, err := s.repo.GetResource(ctx, courseID, resourceID)
+	if err != nil {
+		return Resource{}, nil, err
+	}
+	if res.Type != ResourceTypeImage || res.MimeType == "" {
+		return Resource{}, nil, ErrResourceNotFound
+	}
+	reader, err := s.files.Open(ctx, res.ID)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Resource{}, nil, ErrResourceNotFound
+		}
+		return Resource{}, nil, fmt.Errorf("courses: open image: %w", err)
+	}
+	return res, reader, nil
+}
+
+func sanitizeFileName(name, mimeType string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "." || base == string(filepath.Separator) || strings.TrimSpace(base) == "" {
+		base = "image" + extensionForMime(mimeType)
+	}
+	runes := []rune(base)
+	if len(runes) > 200 {
+		base = string(runes[:200])
+	}
+	return base
+}
+
+func extensionForMime(mimeType string) string {
+	switch mimeType {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	default:
+		return ""
+	}
 }
 
 // Enrol enrols a user in a course by email.

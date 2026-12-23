@@ -49,7 +49,7 @@ export interface Section {
   created_at: string;
 }
 
-export type ResourceType = 'page' | 'url';
+export type ResourceType = 'page' | 'url' | 'image';
 
 export interface Resource {
   id: string;
@@ -59,6 +59,9 @@ export interface Resource {
   title: string;
   content?: string;
   url?: string;
+  mime_type?: string;
+  file_name?: string;
+  file_size?: number;
   position: number;
   created_by: string;
   created_at: string;
@@ -323,6 +326,48 @@ export const api = {
       url?: string;
     },
   ) => request<Resource>(`/courses/${courseId}/resources`, { method: 'POST', body: input }),
+  uploadImageResource: async (courseId: string, formData: FormData): Promise<Resource> => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/courses/${courseId}/resources/image`, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!response.ok) {
+      const envelope = payload as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined;
+      const err = envelope?.error;
+      if (response.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      throw new ApiError(
+        response.status,
+        err?.code ?? 'http_error',
+        err?.message ?? response.statusText,
+        err?.fields,
+      );
+    }
+    return payload as Resource;
+  },
   deleteResource: (courseId: string, resourceId: string) =>
     request<void>(`/courses/${courseId}/resources/${resourceId}`, { method: 'DELETE' }),
   enrol: (courseId: string, input: { email: string; role: 'teacher' | 'student' }) =>

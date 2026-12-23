@@ -15,7 +15,7 @@ The first milestone implements the core platform:
 - general course file uploads and downloads with typed limits and backup integration;
 - a course gradebook aggregating assignment grades, best quiz scores and manual grade items, with optional weighted categories;
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
-- cohorts, course groups and bulk cohort enrolment for simplified registration;
+- cohorts, course groups, bulk cohort enrolment and group restrictions for assignments, quizzes and forums;
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
 - question bank with multiple-choice and short-answer questions, optional question images, partial credit, pass scores, review modes and auto-graded attempts;
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
@@ -380,7 +380,9 @@ risk; they do not replace code review for security and business logic.
   per-plugin permissions are not implemented yet.
 - Course completion criteria cover all assignments submitted, all quizzes
   passed and a minimum grade percentage; manual overrides, per-resource
-  completion and completion certificates are not implemented yet.
+  completion and completion certificates are not implemented yet. Group
+  restrictions currently cover assignments, quizzes and forums (not course
+  files/resources), and completion progress counts all course activities.
 - General course files accept common documents, images, archives and
   audio/video up to 25 MiB, up to 200 files per course; they are served as
   authenticated attachments and included in instance backups.
@@ -415,7 +417,7 @@ risk; they do not replace code review for security and business logic.
 ## Roadmap
 
 Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing,
-group-restricted activities/groupings, SAML and SCIM.
+SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

@@ -12,6 +12,7 @@ import {
   type QuizQuestion,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { GroupRestrictionEditor } from '../components/GroupRestrictionEditor';
 import { useI18n } from '../i18n';
 
 interface DraftOption {
@@ -629,6 +630,13 @@ export function QuizzesPage() {
                 )}
               </div>
             </div>
+            {canManage && (
+              <GroupRestrictionEditor
+                courseId={quiz.course_id}
+                contentType="quiz"
+                contentId={quiz.id}
+              />
+            )}
           </article>
         ))}
 

@@ -1348,6 +1348,59 @@ paths:
           $ref: '#/components/responses/Error'
         '403':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/group-restrictions:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get group restrictions for course content (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: content_type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [assignment, quiz, forum]
+        - name: content_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Allowed group IDs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupRestrictions'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Set group restrictions for course content (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupRestrictionsInput'
+      responses:
+        '200':
+          description: Allowed group IDs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupRestrictions'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/files:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -4556,6 +4609,27 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StudentCompletion'
+    GroupRestrictions:
+      type: object
+      required: [group_ids]
+      properties:
+        group_ids:
+          type: array
+          items:
+            type: string
+    GroupRestrictionsInput:
+      type: object
+      required: [content_type, content_id, group_ids]
+      properties:
+        content_type:
+          type: string
+          enum: [assignment, quiz, forum]
+        content_id:
+          type: string
+        group_ids:
+          type: array
+          items:
+            type: string
     CourseFile:
       type: object
       required: [id, course_id, title, file_name, mime_type, file_size, description, uploaded_by, created_at, can_manage]

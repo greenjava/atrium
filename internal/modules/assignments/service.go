@@ -20,6 +20,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/groupaccess"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
 	"github.com/jwaechter/atrium/internal/platform/notify"
@@ -180,16 +181,24 @@ func (s *Service) SetNotifier(notifier notify.Notifier) {
 	}
 }
 
+// SetGroupAccess configures group-based access restrictions.
+func (s *Service) SetGroupAccess(checker groupaccess.Checker) {
+	if checker != nil {
+		s.groupAccess = checker
+	}
+}
+
 // Service implements assignment operations and authorization.
 type Service struct {
-	db       *database.DB
-	repo     *repository
-	courses  courseaccess.Checker
-	users    directory.Users
-	audit    audit.Recorder
-	files    FileStore
-	notifier notify.Notifier
-	now      func() time.Time
+	db          *database.DB
+	repo        *repository
+	courses     courseaccess.Checker
+	users       directory.Users
+	audit       audit.Recorder
+	files       FileStore
+	notifier    notify.Notifier
+	groupAccess groupaccess.Checker
+	now         func() time.Time
 }
 
 // NewService returns an assignments service.
@@ -232,6 +241,15 @@ func (s *Service) List(ctx context.Context, p auth.Principal, courseID string) (
 	}
 	out := make([]Assignment, 0, len(assignments))
 	for _, a := range assignments {
+		if !ref.CanManage && s.groupAccess != nil {
+			allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, courseID, "assignment", a.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
+		}
 		a.CanManage = ref.CanManage
 		if sub, ok := mine[a.ID]; ok {
 			files, err := s.repo.ListSubmissionFiles(ctx, a.ID, p.UserID)
@@ -820,6 +838,15 @@ func (s *Service) assignmentAccess(ctx context.Context, p auth.Principal, assign
 			return Assignment{}, courseaccess.CourseRef{}, ErrAssignmentNotFound
 		}
 		return Assignment{}, courseaccess.CourseRef{}, err
+	}
+	if !ref.CanManage && s.groupAccess != nil {
+		allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, a.CourseID, "assignment", a.ID)
+		if err != nil {
+			return Assignment{}, courseaccess.CourseRef{}, err
+		}
+		if !allowed {
+			return Assignment{}, courseaccess.CourseRef{}, ErrAssignmentNotFound
+		}
 	}
 	return a, ref, nil
 }

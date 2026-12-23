@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { type ApiError, type Assignment, type AssignmentDetail, api } from '../api';
 import { useI18n } from '../i18n';
 import { ErrorMessage } from './ErrorMessage';
+import { GroupRestrictionEditor } from './GroupRestrictionEditor';
 import { Markdown } from './Markdown';
 
 interface AssignmentCardProps {
@@ -250,6 +251,14 @@ export function AssignmentCard({
             </div>
           </form>
         </div>
+      )}
+
+      {assignment.can_manage && (
+        <GroupRestrictionEditor
+          courseId={assignment.course_id}
+          contentType="assignment"
+          contentId={assignment.id}
+        />
       )}
 
       {assignment.can_manage && (

@@ -1170,6 +1170,20 @@ export const api = {
       `/courses/${courseId}/enrolments/cohort`,
       { method: 'POST', body: input },
     ),
+  getGroupRestrictions: (courseId: string, contentType: string, contentId: string) =>
+    request<{ group_ids: string[] }>(
+      `/courses/${courseId}/group-restrictions?content_type=${encodeURIComponent(contentType)}&content_id=${encodeURIComponent(contentId)}`,
+    ),
+  setGroupRestrictions: (
+    courseId: string,
+    contentType: string,
+    contentId: string,
+    groupIds: string[],
+  ) =>
+    request<{ group_ids: string[] }>(`/courses/${courseId}/group-restrictions`, {
+      method: 'PUT',
+      body: { content_type: contentType, content_id: contentId, group_ids: groupIds },
+    }),
   listGroups: (courseId: string) =>
     request<{ groups: CourseGroup[] }>(`/courses/${courseId}/groups`),
   createGroup: (courseId: string, input: { name: string; description: string }) =>

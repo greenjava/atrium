@@ -15,6 +15,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/groupaccess"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
 	"github.com/jwaechter/atrium/internal/platform/notify"
@@ -125,18 +126,26 @@ type PostInput struct {
 
 // Service implements forum operations.
 type Service struct {
-	db       *database.DB
-	courses  courseaccess.Checker
-	users    directory.Users
-	audit    audit.Recorder
-	notifier notify.Notifier
-	now      func() time.Time
+	db          *database.DB
+	courses     courseaccess.Checker
+	users       directory.Users
+	audit       audit.Recorder
+	notifier    notify.Notifier
+	groupAccess groupaccess.Checker
+	now         func() time.Time
 }
 
 // SetNotifier configures optional user notifications.
 func (s *Service) SetNotifier(notifier notify.Notifier) {
 	if notifier != nil {
 		s.notifier = notifier
+	}
+}
+
+// SetGroupAccess configures group-based access restrictions.
+func (s *Service) SetGroupAccess(checker groupaccess.Checker) {
+	if checker != nil {
+		s.groupAccess = checker
 	}
 }
 
@@ -161,17 +170,37 @@ func (s *Service) ListForums(ctx context.Context, p auth.Principal, courseID str
 	if err != nil {
 		return nil, fmt.Errorf("forums: list forums: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	out := make([]Forum, 0)
 	for rows.Next() {
 		var f Forum
 		if err := rows.Scan(&f.ID, &f.CourseID, &f.Title, &f.Description, &f.CreatedBy, &f.CreatedAt, &f.UpdatedAt, &f.DiscussionCount); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		f.CanManage = ref.CanManage
 		out = append(out, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if !ref.CanManage && s.groupAccess != nil {
+		filtered := make([]Forum, 0, len(out))
+		for _, f := range out {
+			allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, courseID, "forum", f.ID)
+			if err != nil {
+				return nil, err
+			}
+			if allowed {
+				filtered = append(filtered, f)
+			}
+		}
+		out = filtered
+	}
+	return out, nil
 }
 
 // CreateForum creates a forum (manager only).
@@ -428,6 +457,15 @@ func (s *Service) forumAccess(ctx context.Context, p auth.Principal, forumID str
 			return Forum{}, courseaccess.CourseRef{}, ErrForumNotFound
 		}
 		return Forum{}, courseaccess.CourseRef{}, err
+	}
+	if !ref.CanManage && s.groupAccess != nil {
+		allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, f.CourseID, "forum", f.ID)
+		if err != nil {
+			return Forum{}, courseaccess.CourseRef{}, err
+		}
+		if !allowed {
+			return Forum{}, courseaccess.CourseRef{}, ErrForumNotFound
+		}
 	}
 	return f, ref, nil
 }

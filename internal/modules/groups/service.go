@@ -23,9 +23,10 @@ import (
 
 // Sentinel errors.
 var (
-	ErrForbidden      = errors.New("groups: forbidden")
-	ErrCohortNotFound = errors.New("groups: cohort not found")
-	ErrGroupNotFound  = errors.New("groups: group not found")
+	ErrForbidden          = errors.New("groups: forbidden")
+	ErrCohortNotFound     = errors.New("groups: cohort not found")
+	ErrGroupNotFound      = errors.New("groups: group not found")
+	ErrInvalidContentType = errors.New("groups: invalid content type")
 )
 
 // ValidationError carries per-field validation messages.
@@ -50,11 +51,18 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
-		panic(fmt.Sprintf("groups: read migration: %v", err))
+		panic(fmt.Sprintf("groups: read migration 0001: %v", err))
 	}
-	return []database.Migration{{Module: "groups", Version: 1, Name: "init", SQL: string(sql)}}
+	second, err := migrationsFS.ReadFile("migrations/0002_restrictions.sql")
+	if err != nil {
+		panic(fmt.Sprintf("groups: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "groups", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "groups", Version: 2, Name: "restrictions", SQL: string(second)},
+	}
 }
 
 // Cohort is an organization-wide user group.
@@ -542,4 +550,139 @@ func uniqueIDs(ids []string) ([]string, error) {
 		out = append(out, id)
 	}
 	return out, nil
+}
+
+var restrictionContentTypes = map[string]bool{
+	"assignment": true,
+	"quiz":       true,
+	"forum":      true,
+}
+
+// RegisterContentTypes adds content types that can be restricted to groups.
+// It is intended for wiring in the composition root.
+func RegisterContentTypes(types ...string) {
+	for _, contentType := range types {
+		if contentType != "" {
+			restrictionContentTypes[contentType] = true
+		}
+	}
+}
+
+// SetRestrictions replaces the groups allowed to access a piece of content.
+func (s *Service) SetRestrictions(ctx context.Context, p auth.Principal, courseID, contentType, contentID string, groupIDs []string) ([]string, error) {
+	ref, err := s.courses.CheckAccess(ctx, p, courseID)
+	if err != nil {
+		return nil, err
+	}
+	if !ref.CanManage {
+		return nil, ErrForbidden
+	}
+	contentType = strings.TrimSpace(contentType)
+	contentID = strings.TrimSpace(contentID)
+	fields := map[string]string{}
+	if !restrictionContentTypes[contentType] {
+		fields["content_type"] = "is not supported"
+	}
+	if contentID == "" || len(contentID) > 100 {
+		fields["content_id"] = "must be between 1 and 100 characters"
+	}
+	cleanIDs, err := uniqueIDs(groupIDs)
+	if err != nil {
+		fields["group_ids"] = err.Error()
+	}
+	if len(fields) > 0 {
+		return nil, &ValidationError{Fields: fields}
+	}
+	for _, groupID := range cleanIDs {
+		var groupCourse string
+		err := s.db.QueryRowContext(ctx, s.db.Rebind(
+			`SELECT course_id FROM course_groups WHERE id = ?`), groupID).Scan(&groupCourse)
+		if database.IsNoRows(err) || (err == nil && groupCourse != courseID) {
+			return nil, &ValidationError{Fields: map[string]string{"group_ids": "contains a group outside this course"}}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("groups: validate restriction group: %w", err)
+		}
+	}
+	if err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(
+			`DELETE FROM group_restrictions WHERE course_id = ? AND content_type = ? AND content_id = ?`),
+			courseID, contentType, contentID); err != nil {
+			return err
+		}
+		for _, groupID := range cleanIDs {
+			if _, err := tx.ExecContext(ctx, s.db.Rebind(
+				`INSERT INTO group_restrictions (course_id, content_type, content_id, group_id) VALUES (?, ?, ?, ?)`),
+				courseID, contentType, contentID, groupID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("groups: set restrictions: %w", err)
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "groups.restrictions.updated",
+		TargetType: contentType, TargetID: contentID,
+		Metadata: map[string]any{"course_id": courseID, "group_count": len(cleanIDs)},
+	})
+	return cleanIDs, nil
+}
+
+// GetRestrictions returns the group IDs allowed to access content.
+func (s *Service) GetRestrictions(ctx context.Context, p auth.Principal, courseID, contentType, contentID string) ([]string, error) {
+	ref, err := s.courses.CheckAccess(ctx, p, courseID)
+	if err != nil {
+		return nil, err
+	}
+	if !ref.CanManage {
+		return nil, ErrForbidden
+	}
+	if !restrictionContentTypes[contentType] {
+		return nil, ErrInvalidContentType
+	}
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT group_id FROM group_restrictions
+		 WHERE course_id = ? AND content_type = ? AND content_id = ? ORDER BY group_id`),
+		courseID, contentType, contentID)
+	if err != nil {
+		return nil, fmt.Errorf("groups: list restrictions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("groups: scan restriction: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("groups: iterate restrictions: %w", err)
+	}
+	return out, nil
+}
+
+// CanAccessContent implements groupaccess.Checker: content without
+// restrictions is visible to all course readers; restricted content is visible
+// to members of at least one allowed group.
+func (s *Service) CanAccessContent(ctx context.Context, userID, courseID, contentType, contentID string) (bool, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT COUNT(*) FROM group_restrictions WHERE course_id = ? AND content_type = ? AND content_id = ?`),
+		courseID, contentType, contentID).Scan(&count); err != nil {
+		return false, fmt.Errorf("groups: count restrictions: %w", err)
+	}
+	if count == 0 {
+		return true, nil
+	}
+	var allowed int
+	if err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT COUNT(*) FROM group_restrictions r
+		 JOIN group_members m ON m.group_id = r.group_id
+		 WHERE r.course_id = ? AND r.content_type = ? AND r.content_id = ? AND m.user_id = ?`),
+		courseID, contentType, contentID, userID).Scan(&allowed); err != nil {
+		return false, fmt.Errorf("groups: check restriction membership: %w", err)
+	}
+	return allowed > 0, nil
 }

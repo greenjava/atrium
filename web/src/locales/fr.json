@@ -524,5 +524,12 @@
     "assignments": "Devoirs",
     "quizzes": "Quiz",
     "grade": "Note"
+  },
+  "groupRestrictions": {
+    "title": "Restrictions par groupe",
+    "hint": "Laissez tout décoché pour rendre l’activité accessible à tous. Sinon, seuls les membres des groupes sélectionnés peuvent la voir et y accéder.",
+    "noGroups": "Aucun groupe de cours pour le moment. Créez d’abord des groupes.",
+    "save": "Enregistrer les restrictions",
+    "saved": "Enregistré"
   }
 }

@@ -9,6 +9,7 @@ import {
   type ForumDetail,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { GroupRestrictionEditor } from '../components/GroupRestrictionEditor';
 import { useI18n } from '../i18n';
 
 export function ForumsPage() {
@@ -351,6 +352,13 @@ export function ForumsPage() {
                     </p>
                   </div>
                 </div>
+                {forum.can_manage && (
+                  <GroupRestrictionEditor
+                    courseId={forum.course_id}
+                    contentType="forum"
+                    contentId={forum.id}
+                  />
+                )}
               </article>
             ))}
           </section>

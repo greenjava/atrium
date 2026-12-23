@@ -29,6 +29,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("PATCH /api/v1/groups/{id}", mw(http.HandlerFunc(h.updateGroup)))
 	mux.Handle("DELETE /api/v1/groups/{id}", mw(http.HandlerFunc(h.deleteGroup)))
 	mux.Handle("PUT /api/v1/groups/{id}/members", mw(http.HandlerFunc(h.setGroupMembers)))
+	mux.Handle("GET /api/v1/courses/{courseId}/group-restrictions", mw(http.HandlerFunc(h.getRestrictions)))
+	mux.Handle("PUT /api/v1/courses/{courseId}/group-restrictions", mw(http.HandlerFunc(h.setRestrictions)))
 }
 
 func (h *Handler) principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
@@ -203,6 +205,41 @@ func (h *Handler) setGroupMembers(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusOK, g)
 }
 
+func (h *Handler) getRestrictions(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	groupIDs, err := h.svc.GetRestrictions(r.Context(), p, r.PathValue("courseId"),
+		r.URL.Query().Get("content_type"), r.URL.Query().Get("content_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"group_ids": groupIDs})
+}
+
+func (h *Handler) setRestrictions(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		ContentType string   `json:"content_type"`
+		ContentID   string   `json:"content_id"`
+		GroupIDs    []string `json:"group_ids"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	groupIDs, err := h.svc.SetRestrictions(r.Context(), p, r.PathValue("courseId"), in.ContentType, in.ContentID, in.GroupIDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"group_ids": groupIDs})
+}
+
 func writeError(w http.ResponseWriter, err error) {
 	var validation *ValidationError
 	switch {
@@ -216,6 +253,8 @@ func writeError(w http.ResponseWriter, err error) {
 		httpapi.NotFound(w, "cohort.not_found", "Cohort not found")
 	case errors.Is(err, ErrGroupNotFound):
 		httpapi.NotFound(w, "group.not_found", "Group not found")
+	case errors.Is(err, ErrInvalidContentType):
+		httpapi.BadRequest(w, "validation_error", "Validation failed", map[string]string{"content_type": "is not supported"})
 	default:
 		httpapi.Internal(w)
 	}

@@ -2865,4 +2865,113 @@ func TestQuestionAttachmentFlow(t *testing.T) {
 	expectStatus(t, bob.get("/api/v1/questions/"+questionID+"/attachment"), http.StatusNotFound)
 }
 
+func TestGroupRestrictedActivitiesFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Restricted Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	registerStudent := func(email, name string) (*testClient, string) {
+		client := newTestClient(t, server.URL)
+		resp := client.post("/api/v1/auth/register", map[string]any{
+			"email": email, "password": "password123", "display_name": name,
+		})
+		expectStatus(t, resp, http.StatusCreated)
+		client.setCSRF(resp)
+		me := client.get("/api/v1/auth/me")
+		id, _ := me.data["user"].(map[string]any)["id"].(string)
+		expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+			"email": email, "role": "student",
+		}), http.StatusCreated)
+		return client, id
+	}
+	bob, bobID := registerStudent("bob@example.com", "Bob")
+	carol, carolID := registerStudent("carol@example.com", "Carol")
+
+	groupA := alice.post("/api/v1/courses/"+courseID+"/groups", map[string]any{"name": "Group A", "description": ""})
+	expectStatus(t, groupA, http.StatusCreated)
+	groupAID, _ := groupA.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/groups/"+groupAID+"/members", map[string]any{"user_ids": []string{bobID}}), http.StatusOK)
+	groupB := alice.post("/api/v1/courses/"+courseID+"/groups", map[string]any{"name": "Group B", "description": ""})
+	expectStatus(t, groupB, http.StatusCreated)
+	groupBID, _ := groupB.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/groups/"+groupBID+"/members", map[string]any{"user_ids": []string{carolID}}), http.StatusOK)
+
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Group A Lab", "max_score": 20})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	quiz := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{"title": "Group B Quiz"})
+	expectStatus(t, quiz, http.StatusCreated)
+	quizID, _ := quiz.data["id"].(string)
+	forum := alice.post("/api/v1/courses/"+courseID+"/forums", map[string]any{"title": "Group A Forum", "description": ""})
+	expectStatus(t, forum, http.StatusCreated)
+	forumID, _ := forum.data["id"].(string)
+
+	// Initially unrestricted.
+	if list := bob.get("/api/v1/courses/" + courseID + "/assignments"); len(list.data["assignments"].([]any)) != 1 {
+		t.Fatalf("expected assignment initially visible: %s", list.raw)
+	}
+	expectStatus(t, carol.get("/api/v1/assignments/"+assignmentID), http.StatusOK)
+
+	restrict := func(contentType, contentID string, groupIDs []string) {
+		resp := alice.put("/api/v1/courses/"+courseID+"/group-restrictions", map[string]any{
+			"content_type": contentType, "content_id": contentID, "group_ids": groupIDs,
+		})
+		expectStatus(t, resp, http.StatusOK)
+	}
+	restrict("assignment", assignmentID, []string{groupAID})
+	restrict("quiz", quizID, []string{groupBID})
+	restrict("forum", forumID, []string{groupAID})
+
+	bobAssignments := bob.get("/api/v1/courses/" + courseID + "/assignments")
+	carolAssignments := carol.get("/api/v1/courses/" + courseID + "/assignments")
+	if len(bobAssignments.data["assignments"].([]any)) != 1 || len(carolAssignments.data["assignments"].([]any)) != 0 {
+		t.Fatalf("assignment restriction failed: bob=%s carol=%s", bobAssignments.raw, carolAssignments.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/assignments/"+assignmentID), http.StatusOK)
+	expectStatus(t, carol.get("/api/v1/assignments/"+assignmentID), http.StatusNotFound)
+	expectStatus(t, carol.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "no"}), http.StatusNotFound)
+
+	bobQuizzes := bob.get("/api/v1/courses/" + courseID + "/quizzes")
+	carolQuizzes := carol.get("/api/v1/courses/" + courseID + "/quizzes")
+	if len(bobQuizzes.data["quizzes"].([]any)) != 0 || len(carolQuizzes.data["quizzes"].([]any)) != 1 {
+		t.Fatalf("quiz restriction failed: bob=%s carol=%s", bobQuizzes.raw, carolQuizzes.raw)
+	}
+	expectStatus(t, carol.get("/api/v1/quizzes/"+quizID), http.StatusOK)
+	expectStatus(t, bob.get("/api/v1/quizzes/"+quizID), http.StatusNotFound)
+
+	bobForums := bob.get("/api/v1/courses/" + courseID + "/forums")
+	carolForums := carol.get("/api/v1/courses/" + courseID + "/forums")
+	if len(bobForums.data["forums"].([]any)) != 1 || len(carolForums.data["forums"].([]any)) != 0 {
+		t.Fatalf("forum restriction failed: bob=%s carol=%s", bobForums.raw, carolForums.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/forums/"+forumID), http.StatusOK)
+	expectStatus(t, carol.get("/api/v1/forums/"+forumID), http.StatusNotFound)
+
+	restrictions := alice.get("/api/v1/courses/" + courseID + "/group-restrictions?content_type=assignment&content_id=" + assignmentID)
+	expectStatus(t, restrictions, http.StatusOK)
+	if ids := restrictions.data["group_ids"].([]any); len(ids) != 1 || ids[0] != groupAID {
+		t.Fatalf("unexpected restrictions: %s", restrictions.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/group-restrictions?content_type=assignment&content_id="+assignmentID), http.StatusForbidden)
+	expectStatus(t, alice.put("/api/v1/courses/"+courseID+"/group-restrictions", map[string]any{
+		"content_type": "unknown", "content_id": assignmentID, "group_ids": []string{groupAID},
+	}), http.StatusBadRequest)
+	// Clear restrictions -> visible to everyone again.
+	restrict("assignment", assignmentID, []string{})
+	if len(carol.get("/api/v1/courses/" + courseID + "/assignments").data["assignments"].([]any)) != 1 {
+		t.Fatal("cleared restriction should restore visibility")
+	}
+	audit := alice.get("/api/v1/audit/events?limit=100")
+	if !strings.Contains(string(audit.raw), "groups.restrictions.updated") {
+		t.Fatalf("missing restriction audit event: %s", audit.raw)
+	}
+}
+
 func ptr(s string) *string { return &s }

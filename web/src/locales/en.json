@@ -524,5 +524,12 @@
     "assignments": "Assignments",
     "quizzes": "Quizzes",
     "grade": "Grade"
+  },
+  "groupRestrictions": {
+    "title": "Group restrictions",
+    "hint": "Leave all unchecked to make this activity available to everyone. Otherwise only members of the selected groups can see and access it.",
+    "noGroups": "No course groups yet. Create groups first.",
+    "save": "Save restrictions",
+    "saved": "Saved"
   }
 }

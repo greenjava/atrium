@@ -34,6 +34,15 @@ func (s *Service) ListQuizzes(ctx context.Context, p auth.Principal, courseID st
 	}
 	out := make([]Quiz, 0, len(quizzes))
 	for _, quiz := range quizzes {
+		if !ref.CanManage && s.groupAccess != nil {
+			allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, courseID, "quiz", quiz.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
+		}
 		quiz.CanManage = ref.CanManage
 		quiz.MyAttemptsUsed = attempts[quiz.ID]
 		if st, ok := stats[quiz.ID]; ok {
@@ -252,6 +261,15 @@ func (s *Service) quizAccess(ctx context.Context, p auth.Principal, quizID strin
 			return Quiz{}, courseaccess.CourseRef{}, ErrQuizNotFound
 		}
 		return Quiz{}, courseaccess.CourseRef{}, err
+	}
+	if !ref.CanManage && s.groupAccess != nil {
+		allowed, err := s.groupAccess.CanAccessContent(ctx, p.UserID, quiz.CourseID, "quiz", quiz.ID)
+		if err != nil {
+			return Quiz{}, courseaccess.CourseRef{}, err
+		}
+		if !allowed {
+			return Quiz{}, courseaccess.CourseRef{}, ErrQuizNotFound
+		}
 	}
 	return quiz, ref, nil
 }

@@ -223,7 +223,10 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	)
 	groupsSvc := groups.NewService(db, coursesSvc, orgsSvc, coursesSvc, recorder)
 	coursesSvc.SetCohortDirectory(groupsSvc)
+	assignmentsSvc.SetGroupAccess(groupsSvc)
+	quizzesSvc.SetGroupAccess(groupsSvc)
 	forumsSvc := forums.NewService(db, coursesSvc, identitySvc, recorder)
+	forumsSvc.SetGroupAccess(groupsSvc)
 	calendarSvc := calendar.NewService(db, coursesSvc,
 		assignmentDeadlineSource{assignmentsSvc}, quizDeadlineSource{quizzesSvc}, recorder,
 	)

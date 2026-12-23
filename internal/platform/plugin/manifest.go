@@ -66,7 +66,7 @@ func LoadManifest(dir string) (Manifest, error) {
 	if info.Size() > maxManifestBytes {
 		return Manifest{}, fmt.Errorf("plugin.json exceeds %d bytes", maxManifestBytes)
 	}
-	raw, err := os.ReadFile(manifestPath)
+	raw, err := os.ReadFile(manifestPath) //nolint:gosec // path is validated to stay inside the plugin directory
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read plugin.json: %w", err)
 	}

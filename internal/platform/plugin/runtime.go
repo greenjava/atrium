@@ -204,7 +204,7 @@ func (r *Runtime) loadOne(ctx context.Context, dirName, pluginDir string) {
 		return
 	}
 	wasmPath := filepath.Join(pluginDir, filepath.FromSlash(filepath.ToSlash(filepath.Clean(manifest.Entrypoint))))
-	wasmBytes, err := os.ReadFile(wasmPath)
+	wasmBytes, err := os.ReadFile(wasmPath) //nolint:gosec // entrypoint path is validated to stay inside the plugin directory
 	if err != nil {
 		fail(manifest.ID, fmt.Errorf("read entrypoint: %w", err))
 		return
@@ -369,7 +369,7 @@ func (r *Runtime) invoke(ctx context.Context, e *entry, input []byte, args ...st
 	mod, err := r.wasm.InstantiateModule(callCtx, e.compiled, modCfg)
 	if mod != nil {
 		defer func() {
-			closeCtx, cancelClose := context.WithTimeout(context.Background(), time.Second)
+			closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(callCtx), time.Second)
 			defer cancelClose()
 			_ = mod.Close(closeCtx)
 		}()

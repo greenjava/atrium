@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, type ApiError, type Announcement, type Assignment, type CourseDetail, type Resource, type ResourceType } from '../api';
+import {
+  type Announcement,
+  type ApiError,
+  type Assignment,
+  api,
+  type CourseDetail,
+  type Resource,
+  type ResourceType,
+} from '../api';
 import { AssignmentCard } from '../components/AssignmentCard';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
@@ -272,7 +280,8 @@ export function CoursePage() {
               <div>
                 <h3>{announcement.title}</h3>
                 <p className="metadata">
-                  {announcement.author_name || announcement.author_id} · {formatDate(announcement.created_at)}
+                  {announcement.author_name || announcement.author_id} ·{' '}
+                  {formatDate(announcement.created_at)}
                 </p>
               </div>
               {detail.can_manage && (
@@ -422,7 +431,12 @@ export function CoursePage() {
                       <p className="resource-content">{resource.content}</p>
                     )}
                     {resource.type === 'url' && resource.url && (
-                      <a className="resource-link" href={resource.url} target="_blank" rel="noreferrer noopener">
+                      <a
+                        className="resource-link"
+                        href={resource.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                      >
                         {resource.url}
                       </a>
                     )}
@@ -568,7 +582,9 @@ export function CoursePage() {
                   <div>
                     <strong>{member.display_name}</strong>
                     <span className="muted"> · {member.email}</span>{' '}
-                    <span className={`role-pill role-${member.role}`}>{t(`roles.${member.role}`)}</span>
+                    <span className={`role-pill role-${member.role}`}>
+                      {t(`roles.${member.role}`)}
+                    </span>
                   </div>
                   <button
                     type="button"

@@ -188,11 +188,15 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - plugin runtime tests: manifest validation, sandbox timeout recovery,
   example plugin actions, event dispatch and per-plugin storage persistence;
 - translation key and placeholder parity tests between `en.json` and `fr.json`;
-- frontend linting (Biome), type-checking (`tsc --noEmit`) and production build.
+- frontend linting, formatting and import order with Biome, strict TypeScript
+  checks (`noUncheckedIndexedAccess`, `noImplicitReturns`, etc.) and production
+  build.
 
-CI is split into four jobs: backend lint/tests with coverage artifact,
-frontend lint/build, binary build plus smoke test (serving the SPA, API and
-example plugins), and security checks (`govulncheck` and `npm audit`).
+CI is split into focused quality jobs: `go-quality` (`gofmt`, `go mod tidy`
+check, `go vet`, `golangci-lint` with complexity, gosec, context and nil
+checks), `go-tests` (race tests with coverage artifact), `ts-quality` (Biome
+check, TypeScript checks, build), `build-and-smoke` (single binary serving
+SPA, API and example plugins) and `security` (`govulncheck`, `npm audit`).
 
 Each module has a definition of done: migrations, service authorization and
 validation tests, HTTP contract tests, translations for user-facing strings,

@@ -56,6 +56,6 @@ func Handler() http.Handler {
 		if r.Method == http.MethodHead {
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = w.Write(data) //nolint:gosec // data is an embedded static asset, content type is set above
 	})
 }

@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import type { MeResponse } from '../api';
-import { useI18n, type Lang } from '../i18n';
+import { type Lang, useI18n } from '../i18n';
 
 interface ShellProps {
   me: MeResponse;
@@ -14,7 +14,9 @@ export function Shell({ me, onLogout }: ShellProps) {
       <header className="topbar">
         <div className="topbar-inner">
           <NavLink to="/" className="brand" aria-label={t('app.name')}>
-            <span className="brand-mark" aria-hidden="true">A</span>
+            <span className="brand-mark" aria-hidden="true">
+              A
+            </span>
             <span>{t('app.name')}</span>
           </NavLink>
           <nav className="topnav" aria-label="Main">

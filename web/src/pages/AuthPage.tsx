@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { api, type ApiError } from '../api';
+import { type FormEvent, useState } from 'react';
+import { type ApiError, api } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
 
@@ -36,7 +36,9 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
     <div className="auth-screen">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="brand-mark brand-mark-large" aria-hidden="true">A</span>
+          <span className="brand-mark brand-mark-large" aria-hidden="true">
+            A
+          </span>
           <div>
             <h1>{t('auth.welcome')}</h1>
             <p className="muted">{t('app.tagline')}</p>

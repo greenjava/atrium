@@ -3,10 +3,16 @@ version: "2"
 linters:
   default: standard
   enable:
-    - unconvert
     - bodyclose
+    - contextcheck
+    - cyclop
     - errorlint
+    - gocognit
+    - gocritic
+    - gosec
+    - nilerr
     - revive
+    - unconvert
   settings:
     revive:
       rules:
@@ -14,12 +20,19 @@ linters:
           disabled: true
         - name: package-comments
           disabled: true
+    cyclop:
+      max-complexity: 25
+    gocognit:
+      min-complexity: 30
   exclusions:
     rules:
       - path: _test\.go
         linters:
-          - errcheck
           - bodyclose
+          - cyclop
+          - errcheck
+          - gocognit
+          - gosec
 
 formatters:
   enable:

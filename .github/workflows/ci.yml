@@ -18,8 +18,8 @@ env:
   GOLANGCI_LINT_VERSION: v2.16.0
 
 jobs:
-  backend:
-    name: Backend lint and tests
+  go-quality:
+    name: Go quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +38,11 @@ jobs:
             exit 1
           fi
 
+      - name: Check go.mod tidiness
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
       - name: Vet
         run: go vet ./...
 
@@ -45,6 +50,17 @@ jobs:
         uses: golangci/golangci-lint-action@v8
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+  go-tests:
+    name: Go tests and coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
 
       - name: Build example WASM plugins
         run: make examples-build
@@ -61,8 +77,8 @@ jobs:
           name: go-coverage
           path: coverage.out
 
-  frontend:
-    name: Frontend lint and build
+  ts-quality:
+    name: TypeScript quality and build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -79,7 +95,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
+      - name: Lint, format and import order check
         run: npm run lint
 
       - name: Type check
@@ -91,7 +107,7 @@ jobs:
   build-and-smoke:
     name: Build and smoke test
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
+    needs: [go-tests, ts-quality]
     steps:
       - uses: actions/checkout@v4
 

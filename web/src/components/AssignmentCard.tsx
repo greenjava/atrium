@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
-import { api, type ApiError, type Assignment, type AssignmentDetail } from '../api';
-import { ErrorMessage } from './ErrorMessage';
+import { type FormEvent, useState } from 'react';
+import { type ApiError, type Assignment, type AssignmentDetail, api } from '../api';
 import { useI18n } from '../i18n';
+import { ErrorMessage } from './ErrorMessage';
 
 interface AssignmentCardProps {
   assignment: Assignment;
@@ -10,7 +10,12 @@ interface AssignmentCardProps {
   formatDate: (iso: string) => string;
 }
 
-export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }: AssignmentCardProps) {
+export function AssignmentCard({
+  assignment,
+  canSubmit,
+  onChanged,
+  formatDate,
+}: AssignmentCardProps) {
   const { t } = useI18n();
   const [content, setContent] = useState(assignment.my_submission?.content ?? '');
   const [busy, setBusy] = useState(false);
@@ -110,7 +115,12 @@ export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }:
           </p>
         </div>
         {assignment.can_manage && (
-          <button type="button" className="btn btn-small btn-danger" onClick={remove} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn-small btn-danger"
+            onClick={remove}
+            disabled={busy}
+          >
             {t('assignments.delete')}
           </button>
         )}
@@ -125,7 +135,9 @@ export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }:
               ? t('assignments.notGraded')
               : t('assignments.graded', { grade: submission.grade, max: assignment.max_score })}
           </span>
-          <span className="muted">{t('assignments.submittedAt', { date: formatDate(submission.submitted_at) })}</span>
+          <span className="muted">
+            {t('assignments.submittedAt', { date: formatDate(submission.submitted_at) })}
+          </span>
           {submission.feedback && (
             <p className="resource-content">
               <strong>{t('assignments.feedback')}:</strong> {submission.feedback}
@@ -137,7 +149,9 @@ export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }:
       {canSubmit && (
         <form className="form submission-box" onSubmit={submitAnswer}>
           <label className="field">
-            <span>{submission ? t('assignments.yourSubmission') : t('assignments.submissionLabel')}</span>
+            <span>
+              {submission ? t('assignments.yourSubmission') : t('assignments.submissionLabel')}
+            </span>
             <textarea
               required
               rows={3}
@@ -164,7 +178,12 @@ export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }:
               {t('assignments.grade')}: {assignment.graded_count}/{assignment.submission_count}
             </span>
           </div>
-          <button type="button" className="btn btn-small btn-ghost" onClick={toggleSubmissions} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            onClick={toggleSubmissions}
+            disabled={busy}
+          >
             {showSubmissions
               ? t('assignments.hideSubmissions')
               : t('assignments.viewSubmissions', { count: assignment.submission_count })}
@@ -181,7 +200,10 @@ export function AssignmentCard({ assignment, canSubmit, onChanged, formatDate }:
                     <div>
                       <strong>{sub.display_name || sub.user_id}</strong>
                       {sub.email && <span className="muted"> · {sub.email}</span>}
-                      <span className="muted"> · {t('assignments.submittedAt', { date: formatDate(sub.submitted_at) })}</span>
+                      <span className="muted">
+                        {' '}
+                        · {t('assignments.submittedAt', { date: formatDate(sub.submitted_at) })}
+                      </span>
                     </div>
                     <p className="resource-content">{sub.content}</p>
                     <div className="grade-form">

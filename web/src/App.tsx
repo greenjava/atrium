@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { api, setCSRFToken, setUnauthorizedHandler, type MeResponse } from './api';
+import { api, type MeResponse, setCSRFToken, setUnauthorizedHandler } from './api';
 import { Shell } from './components/Shell';
 import { useI18n } from './i18n';
 import { AuthPage } from './pages/AuthPage';

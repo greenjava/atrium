@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, type ApiError, type CourseSummary } from '../api';
+import { type ApiError, api, type CourseSummary } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
 
@@ -104,7 +104,9 @@ export function DashboardPage({ role }: { role: string }) {
                   {course.summary && <p className="muted">{course.summary}</p>}
                   <div className="badges">
                     {course.enrolled && <span className="badge">{t('dashboard.enrolled')}</span>}
-                    {course.can_manage && <span className="badge badge-accent">{t('dashboard.managing')}</span>}
+                    {course.can_manage && (
+                      <span className="badge badge-accent">{t('dashboard.managing')}</span>
+                    )}
                   </div>
                 </Link>
               </article>

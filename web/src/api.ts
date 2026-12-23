@@ -216,7 +216,11 @@ export const api = {
   me: () => request<MeResponse>('/auth/me'),
   meta: () => request<MetaResponse>('/meta'),
   register: (input: { email: string; password: string; display_name: string }) =>
-    request<AuthResponse>('/auth/register', { method: 'POST', body: input, skipUnauthorized: true }),
+    request<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: input,
+      skipUnauthorized: true,
+    }),
   login: (input: { email: string; password: string }) =>
     request<AuthResponse>('/auth/login', { method: 'POST', body: input, skipUnauthorized: true }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
@@ -231,7 +235,13 @@ export const api = {
     request<Section>(`/courses/${courseId}/sections`, { method: 'POST', body: input }),
   createResource: (
     courseId: string,
-    input: { section_id: string; type: ResourceType; title: string; content?: string; url?: string },
+    input: {
+      section_id: string;
+      type: ResourceType;
+      title: string;
+      content?: string;
+      url?: string;
+    },
   ) => request<Resource>(`/courses/${courseId}/resources`, { method: 'POST', body: input }),
   deleteResource: (courseId: string, resourceId: string) =>
     request<void>(`/courses/${courseId}/resources/${resourceId}`, { method: 'DELETE' }),
@@ -260,7 +270,11 @@ export const api = {
   deleteAssignment: (id: string) => request<void>(`/assignments/${id}`, { method: 'DELETE' }),
   submitAssignment: (id: string, input: { content: string }) =>
     request<Submission>(`/assignments/${id}/submission`, { method: 'PUT', body: input }),
-  gradeSubmission: (assignmentId: string, userId: string, input: { grade: number; feedback: string }) =>
+  gradeSubmission: (
+    assignmentId: string,
+    userId: string,
+    input: { grade: number; feedback: string },
+  ) =>
     request<Submission>(`/assignments/${assignmentId}/submissions/${userId}/grade`, {
       method: 'POST',
       body: input,

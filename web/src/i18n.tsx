@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import en from './locales/en.json';
 import fr from './locales/fr.json';
 
@@ -18,7 +26,11 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 function resolve(catalog: Catalog, key: string): string | undefined {
   let current: unknown = catalog;
   for (const part of key.split('.')) {
-    if (typeof current !== 'object' || current === null || !(part in (current as Record<string, unknown>))) {
+    if (
+      typeof current !== 'object' ||
+      current === null ||
+      !(part in (current as Record<string, unknown>))
+    ) {
       return undefined;
     }
     current = (current as Record<string, unknown>)[part];

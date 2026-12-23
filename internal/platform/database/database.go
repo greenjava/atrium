@@ -73,7 +73,7 @@ func prepareSQLiteDSN(dsn string) string {
 		return dsn
 	}
 	if dir := filepath.Dir(dsn); dir != "." && dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			// Open will surface the real error later.
 			return dsn
 		}

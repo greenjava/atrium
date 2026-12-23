@@ -110,7 +110,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, session Session) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is configurable for local HTTP development
 		Name:     SessionCookieName,
 		Value:    session.Token,
 		Path:     "/",
@@ -122,7 +122,7 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, session Session) {
 }
 
 func (h *Handler) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is configurable for local HTTP development
 		Name:     SessionCookieName,
 		Value:    "",
 		Path:     "/",

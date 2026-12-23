@@ -720,6 +720,370 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/forums:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course forums
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Forums
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [forums]
+                properties:
+                  forums:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Forum'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a forum (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '201':
+          description: Forum created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forum'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /forums/{forumId}:
+    parameters:
+      - name: forumId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a forum with its discussions
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Forum detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForumDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Update a forum (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Updated forum
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forum'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a forum (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /forums/{forumId}/discussions:
+    parameters:
+      - name: forumId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Create a discussion (course reader)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title:
+                  type: string
+                  maxLength: 200
+                body:
+                  type: string
+                  maxLength: 20000
+      responses:
+        '201':
+          description: Discussion created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Discussion'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /discussions/{discussionId}:
+    parameters:
+      - name: discussionId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a discussion with its replies
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Discussion detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscussionDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a discussion (author or course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /discussions/{discussionId}/posts:
+    parameters:
+      - name: discussionId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Reply to a discussion (course reader)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  maxLength: 20000
+      responses:
+        '201':
+          description: Reply created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForumPost'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /posts/{postId}:
+    parameters:
+      - name: postId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete a reply (author or course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/calendar:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course calendar events and deadlines
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Calendar events sorted by start date
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CalendarEvent'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/calendar/events:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Create a calendar event (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, starts_at]
+              properties:
+                title:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 5000
+                starts_at:
+                  type: string
+                ends_at:
+                  type: string
+      responses:
+        '201':
+          description: Event created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /calendar/events/{eventId}:
+    parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update a calendar event (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                starts_at:
+                  type: string
+                ends_at:
+                  type: string
+      responses:
+        '200':
+          description: Updated event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a calendar event (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/enrolments:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -2644,6 +3008,107 @@ components:
           type: string
         updated_by:
           type: string
+    Forum:
+      type: object
+      required: [id, course_id, title, description, created_by, created_at, updated_at, can_manage, discussion_count]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        can_manage:
+          type: boolean
+        discussion_count:
+          type: integer
+    Discussion:
+      type: object
+      required: [id, forum_id, title, body, author_id, author_name, created_at, updated_at, post_count]
+      properties:
+        id:
+          type: string
+        forum_id:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        author_id:
+          type: string
+        author_name:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        post_count:
+          type: integer
+    ForumPost:
+      type: object
+      required: [id, discussion_id, author_id, author_name, body, created_at]
+      properties:
+        id:
+          type: string
+        discussion_id:
+          type: string
+        author_id:
+          type: string
+        author_name:
+          type: string
+        body:
+          type: string
+        created_at:
+          type: string
+    ForumDetail:
+      allOf:
+        - $ref: '#/components/schemas/Forum'
+        - type: object
+          required: [discussions]
+          properties:
+            discussions:
+              type: array
+              items:
+                $ref: '#/components/schemas/Discussion'
+    DiscussionDetail:
+      allOf:
+        - $ref: '#/components/schemas/Discussion'
+        - type: object
+          required: [posts]
+          properties:
+            posts:
+              type: array
+              items:
+                $ref: '#/components/schemas/ForumPost'
+    CalendarEvent:
+      type: object
+      required: [id, key, type, title, description, starts_at, ends_at, editable]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        type:
+          type: string
+          enum: [event, assignment, quiz]
+        title:
+          type: string
+        description:
+          type: string
+        starts_at:
+          type: string
+        ends_at:
+          type: string
+        editable:
+          type: boolean
     Cohort:
       type: object
       required: [id, org_id, name, description, member_ids, member_count, created_by, created_at, updated_at]

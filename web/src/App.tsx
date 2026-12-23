@@ -5,8 +5,10 @@ import { Shell } from './components/Shell';
 import { useI18n } from './i18n';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
+import { CalendarPage } from './pages/CalendarPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { ForumsPage } from './pages/ForumsPage';
 import { GradebookPage } from './pages/GradebookPage';
 import { GroupsPage } from './pages/GroupsPage';
 import { QuizzesPage } from './pages/QuizzesPage';
@@ -74,6 +76,8 @@ export default function App() {
         <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
         <Route path="courses/:id/gradebook" element={<GradebookPage />} />
         <Route path="courses/:id/groups" element={<GroupsPage />} />
+        <Route path="courses/:id/forums" element={<ForumsPage />} />
+        <Route path="courses/:id/calendar" element={<CalendarPage />} />
         <Route
           path="admin"
           element={me.role === 'owner' ? <AdminPage /> : <Navigate to="/" replace />}

@@ -266,6 +266,12 @@ export function CoursePage() {
           {detail.summary && <p className="muted">{detail.summary}</p>}
         </div>
         <div className="form-actions">
+          <Link to={`/courses/${detail.id}/forums`} className="btn btn-ghost">
+            {t('forums.open')}
+          </Link>
+          <Link to={`/courses/${detail.id}/calendar`} className="btn btn-ghost">
+            {t('calendar.open')}
+          </Link>
           {detail.can_manage && (
             <Link to={`/courses/${detail.id}/groups`} className="btn btn-ghost">
               {t('groups.open')}

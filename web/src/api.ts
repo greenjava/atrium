@@ -339,6 +339,58 @@ export interface CourseGroup {
   updated_at: string;
 }
 
+export interface Forum {
+  id: string;
+  course_id: string;
+  title: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  can_manage: boolean;
+  discussion_count: number;
+}
+
+export interface Discussion {
+  id: string;
+  forum_id: string;
+  title: string;
+  body: string;
+  author_id: string;
+  author_name: string;
+  created_at: string;
+  updated_at: string;
+  post_count: number;
+}
+
+export interface ForumPost {
+  id: string;
+  discussion_id: string;
+  author_id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ForumDetail extends Forum {
+  discussions: Discussion[];
+}
+
+export interface DiscussionDetail extends Discussion {
+  posts: ForumPost[];
+}
+
+export interface CalendarEvent {
+  id: string;
+  key: string;
+  type: 'event' | 'assignment' | 'quiz';
+  title: string;
+  description: string;
+  starts_at: string;
+  ends_at: string;
+  editable: boolean;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -682,4 +734,29 @@ export const api = {
   deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: 'DELETE' }),
   setGroupMembers: (id: string, userIds: string[]) =>
     request<CourseGroup>(`/groups/${id}/members`, { method: 'PUT', body: { user_ids: userIds } }),
+  listForums: (courseId: string) => request<{ forums: Forum[] }>(`/courses/${courseId}/forums`),
+  getForum: (id: string) => request<ForumDetail>(`/forums/${id}`),
+  createForum: (courseId: string, input: { title: string; description: string }) =>
+    request<Forum>(`/courses/${courseId}/forums`, { method: 'POST', body: input }),
+  deleteForum: (id: string) => request<void>(`/forums/${id}`, { method: 'DELETE' }),
+  createDiscussion: (forumId: string, input: { title: string; body: string }) =>
+    request<Discussion>(`/forums/${forumId}/discussions`, { method: 'POST', body: input }),
+  getDiscussion: (id: string) => request<DiscussionDetail>(`/discussions/${id}`),
+  deleteDiscussion: (id: string) => request<void>(`/discussions/${id}`, { method: 'DELETE' }),
+  createPost: (discussionId: string, input: { body: string }) =>
+    request<ForumPost>(`/discussions/${discussionId}/posts`, { method: 'POST', body: input }),
+  deletePost: (id: string) => request<void>(`/posts/${id}`, { method: 'DELETE' }),
+  listCalendar: (courseId: string) =>
+    request<{ events: CalendarEvent[] }>(`/courses/${courseId}/calendar`),
+  createCalendarEvent: (
+    courseId: string,
+    input: { title: string; description: string; starts_at: string; ends_at: string },
+  ) =>
+    request<CalendarEvent>(`/courses/${courseId}/calendar/events`, { method: 'POST', body: input }),
+  updateCalendarEvent: (
+    id: string,
+    input: { title?: string; description?: string; starts_at?: string; ends_at?: string },
+  ) => request<CalendarEvent>(`/calendar/events/${id}`, { method: 'PATCH', body: input }),
+  deleteCalendarEvent: (id: string) =>
+    request<void>(`/calendar/events/${id}`, { method: 'DELETE' }),
 };

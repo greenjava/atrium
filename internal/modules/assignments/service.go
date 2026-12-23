@@ -701,6 +701,26 @@ func (s *Service) fileIDsForAssignment(ctx context.Context, assignmentID string)
 	return ids, nil
 }
 
+// DeadlineItem is an assignment deadline for the calendar.
+type DeadlineItem struct {
+	ID    string
+	Title string
+	DueAt string
+}
+
+// Deadlines returns assignment deadlines for a course.
+func (s *Service) Deadlines(ctx context.Context, courseID string) ([]DeadlineItem, error) {
+	assignments, err := s.repo.ListAssignmentsByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeadlineItem, 0, len(assignments))
+	for _, a := range assignments {
+		out = append(out, DeadlineItem{ID: a.ID, Title: a.Title, DueAt: a.DueAt})
+	}
+	return out, nil
+}
+
 // GradebookItem is an assignment with its graded submissions.
 type GradebookItem struct {
 	AssignmentID string

@@ -12,7 +12,9 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/announcements"
 	"github.com/jwaechter/atrium/internal/modules/assignments"
 	"github.com/jwaechter/atrium/internal/modules/audit"
+	"github.com/jwaechter/atrium/internal/modules/calendar"
 	"github.com/jwaechter/atrium/internal/modules/courses"
+	"github.com/jwaechter/atrium/internal/modules/forums"
 	"github.com/jwaechter/atrium/internal/modules/gradebook"
 	"github.com/jwaechter/atrium/internal/modules/groups"
 	"github.com/jwaechter/atrium/internal/modules/identity"
@@ -90,6 +92,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		quizzes.Manifest(),
 		gradebook.Manifest(),
 		groups.Manifest(),
+		forums.Manifest(),
+		calendar.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -112,6 +116,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, quizzes.Migrations()...)
 	migrations = append(migrations, gradebook.Migrations()...)
 	migrations = append(migrations, groups.Migrations()...)
+	migrations = append(migrations, forums.Migrations()...)
+	migrations = append(migrations, calendar.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -172,6 +178,10 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	)
 	groupsSvc := groups.NewService(db, coursesSvc, orgsSvc, coursesSvc, recorder)
 	coursesSvc.SetCohortDirectory(groupsSvc)
+	forumsSvc := forums.NewService(db, coursesSvc, identitySvc, recorder)
+	calendarSvc := calendar.NewService(db, coursesSvc,
+		assignmentDeadlineSource{assignmentsSvc}, quizDeadlineSource{quizzesSvc}, recorder,
+	)
 
 	a := &App{
 		DB:            db,
@@ -195,6 +205,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	quizzesHandler := quizzes.NewHandler(quizzesSvc)
 	gradebookHandler := gradebook.NewHandler(gradebookSvc)
 	groupsHandler := groups.NewHandler(groupsSvc)
+	forumsHandler := forums.NewHandler(forumsSvc)
+	calendarHandler := calendar.NewHandler(calendarSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -210,6 +222,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	quizzesHandler.RegisterRoutes(mux, a.requireAuth)
 	gradebookHandler.RegisterRoutes(mux, a.requireAuth)
 	groupsHandler.RegisterRoutes(mux, a.requireAuth)
+	forumsHandler.RegisterRoutes(mux, a.requireAuth)
+	calendarHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

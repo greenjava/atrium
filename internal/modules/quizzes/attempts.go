@@ -231,6 +231,26 @@ func (s *Service) enrichAttempts(ctx context.Context, attempts []Attempt) []Atte
 	return attempts
 }
 
+// DeadlineItem is a quiz deadline for the calendar.
+type DeadlineItem struct {
+	ID    string
+	Title string
+	DueAt string
+}
+
+// Deadlines returns quiz deadlines for a course.
+func (s *Service) Deadlines(ctx context.Context, courseID string) ([]DeadlineItem, error) {
+	quizzes, err := s.repo.ListQuizzesByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeadlineItem, 0, len(quizzes))
+	for _, quiz := range quizzes {
+		out = append(out, DeadlineItem{ID: quiz.ID, Title: quiz.Title, DueAt: quiz.DueAt})
+	}
+	return out, nil
+}
+
 // QuizGradeItem is a quiz with best attempt scores for a course gradebook.
 type QuizGradeItem struct {
 	QuizID   string

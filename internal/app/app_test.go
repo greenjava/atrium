@@ -320,7 +320,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -1659,6 +1659,117 @@ func TestCohortsGroupsAndCohortEnrolmentFlow(t *testing.T) {
 			t.Errorf("missing audit action %q", want)
 		}
 	}
+}
+
+func TestForumsAndCalendarFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Literature"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	bobMe := bob.get("/api/v1/auth/me")
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+
+	// Forums.
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/forums", map[string]any{"title": "No"}), http.StatusForbidden)
+	forum := alice.post("/api/v1/courses/"+courseID+"/forums", map[string]any{
+		"title": "General", "description": "Course news",
+	})
+	expectStatus(t, forum, http.StatusCreated)
+	forumID, _ := forum.data["id"].(string)
+	disc := bob.post("/api/v1/forums/"+forumID+"/discussions", map[string]any{
+		"title": "First question", "body": "Any tips?",
+	})
+	expectStatus(t, disc, http.StatusCreated)
+	discID, _ := disc.data["id"].(string)
+	post := alice.post("/api/v1/discussions/"+discID+"/posts", map[string]any{"body": "Read chapter 1."})
+	expectStatus(t, post, http.StatusCreated)
+	postID, _ := post.data["id"].(string)
+	forumDetail := bob.get("/api/v1/forums/" + forumID)
+	expectStatus(t, forumDetail, http.StatusOK)
+	if list, _ := forumDetail.data["discussions"].([]any); len(list) != 1 || list[0].(map[string]any)["author_name"] != "Bob" {
+		t.Fatalf("unexpected forum detail: %s", forumDetail.raw)
+	}
+	discDetail := bob.get("/api/v1/discussions/" + discID)
+	expectStatus(t, discDetail, http.StatusOK)
+	if posts, _ := discDetail.data["posts"].([]any); len(posts) != 1 || posts[0].(map[string]any)["author_name"] != "Alice" {
+		t.Fatalf("unexpected discussion detail: %s", discDetail.raw)
+	}
+	expectStatus(t, bob.delete("/api/v1/posts/"+postID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/posts/"+postID), http.StatusNoContent)
+	expectStatus(t, bob.delete("/api/v1/discussions/"+discID), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/discussions/"+discID), http.StatusNotFound)
+	expectStatus(t, bob.delete("/api/v1/forums/"+forumID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/forums/"+forumID), http.StatusNoContent)
+
+	// Calendar: manual event + assignment deadline.
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Essay", "due_at": "2026-03-10T12:00:00Z", "max_score": 20,
+	})
+	expectStatus(t, assignment, http.StatusCreated)
+	event := alice.post("/api/v1/courses/"+courseID+"/calendar/events", map[string]any{
+		"title": "Workshop", "description": "Room 2", "starts_at": "2026-03-05T09:00:00+01:00",
+		"ends_at": "2026-03-05T11:00:00+01:00",
+	})
+	expectStatus(t, event, http.StatusCreated)
+	eventID, _ := event.data["id"].(string)
+	if event.data["starts_at"] != "2026-03-05T08:00:00Z" {
+		t.Fatalf("unexpected normalized event: %s", event.raw)
+	}
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/calendar/events", map[string]any{
+		"title": "Bad", "starts_at": "not-a-date",
+	}), http.StatusBadRequest)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/calendar/events", map[string]any{
+		"title": "No", "starts_at": "2026-03-05T09:00:00Z",
+	}), http.StatusForbidden)
+	calendarResp := bob.get("/api/v1/courses/" + courseID + "/calendar")
+	expectStatus(t, calendarResp, http.StatusOK)
+	events, _ := calendarResp.data["events"].([]any)
+	if len(events) != 2 {
+		t.Fatalf("expected event and assignment deadline: %s", calendarResp.raw)
+	}
+	if events[0].(map[string]any)["type"] != "event" || events[1].(map[string]any)["type"] != "assignment" ||
+		events[1].(map[string]any)["editable"] != false {
+		t.Fatalf("unexpected calendar events: %s", calendarResp.raw)
+	}
+	expectStatus(t, bob.patch("/api/v1/calendar/events/"+eventID, map[string]any{"title": "No"}), http.StatusForbidden)
+	patched := alice.patch("/api/v1/calendar/events/"+eventID, map[string]any{"title": "Workshop 2"})
+	expectStatus(t, patched, http.StatusOK)
+	expectStatus(t, alice.delete("/api/v1/calendar/events/"+eventID), http.StatusNoContent)
+
+	auditResp := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, auditResp, http.StatusOK)
+	seen := map[string]bool{}
+	for _, item := range auditResp.data["events"].([]any) {
+		if action, ok := item.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{
+		"forum.created", "forum.discussion.created", "forum.post.created",
+		"forum.post.deleted", "forum.discussion.deleted", "forum.deleted",
+		"calendar.event.created", "calendar.event.updated", "calendar.event.deleted",
+	} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
+	}
+	_ = bobID
 }
 
 func ptr(s string) *string { return &s }

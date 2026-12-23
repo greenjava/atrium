@@ -309,7 +309,7 @@ func (s *Service) ByIDs(ctx context.Context, ids []string) (map[string]directory
 	if err != nil {
 		return nil, fmt.Errorf("identity: lookup users: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var ref directory.UserRef
 		if err := rows.Scan(&ref.ID, &ref.Email, &ref.DisplayName); err != nil {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func Rebind(driver, query string) string {
 		}
 		if ch == '?' && !inSingle {
 			b.WriteByte('$')
-			b.WriteString(fmt.Sprint(arg))
+			b.WriteString(strconv.Itoa(arg))
 			arg++
 			continue
 		}

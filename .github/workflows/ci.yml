@@ -2,47 +2,182 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  GO_VERSION: '1.26.3'
+  NODE_VERSION: '24'
+  GOLANGCI_LINT_VERSION: v2.16.0
+
 jobs:
-  test:
+  backend:
+    name: Backend lint and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: web
-        run: npm ci
-
-      - name: Type-check and build frontend
-        working-directory: web
+      - name: Check Go formatting
         run: |
-          npm run typecheck
-          npm run build
-
-      - name: Build example WASM plugins
-        run: make examples-build
+          files=$(gofmt -l cmd internal web/*.go)
+          if [ -n "$files" ]; then
+            echo "Files need gofmt:"
+            echo "$files"
+            exit 1
+          fi
 
       - name: Vet
         run: go vet ./...
 
-      - name: Test (with race detector)
-        run: go test -race ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+      - name: Build example WASM plugins
+        run: make examples-build
+
+      - name: Test with race detector and coverage
+        run: go test -race -shuffle=on -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -n 1
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-coverage
+          path: coverage.out
+
+  frontend:
+    name: Frontend lint and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  build-and-smoke:
+    name: Build and smoke test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
 
       - name: Build binary
-        run: go build -o bin/atrium ./cmd/atrium
+        run: |
+          mkdir -p bin
+          go build -trimpath -o bin/atrium ./cmd/atrium
+
+      - name: Smoke test binary
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/plugins"
+          cp -r examples/plugins/study-tips examples/plugins/course-journal "$tmp/plugins/"
+          export ATRIUM_DB_DSN="$tmp/atrium.db"
+          export ATRIUM_ADDR=127.0.0.1:18080
+          export ATRIUM_BCRYPT_COST=4
+          export ATRIUM_PLUGINS_DIR="$tmp/plugins"
+          export ATRIUM_PLUGIN_DATA_DIR="$tmp/plugin-data"
+
+          ./bin/atrium plugins list | grep -q '"status": "loaded"'
+
+          ./bin/atrium serve >"$tmp/server.log" 2>&1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true; cat "$tmp/server.log" || true' EXIT
+
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            echo "server did not become ready"
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:18080/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:18080/api/v1/meta | grep -q '"plugins"'
+          ./bin/atrium version
+
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: govulncheck
+        uses: golang/govulncheck-action@v1
+        with:
+          go-version-input: ${{ env.GO_VERSION }}
+          go-package: ./...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Audit frontend dependencies
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts
+          npm audit --audit-level=high

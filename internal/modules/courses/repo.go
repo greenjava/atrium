@@ -49,7 +49,7 @@ func (r *repository) ListCoursesByOrg(ctx context.Context, orgID, userID string)
 	if err != nil {
 		return nil, fmt.Errorf("courses: list courses: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	return scanCoursesWithRole(rows)
 }
 
@@ -63,7 +63,7 @@ func (r *repository) ListCoursesForUser(ctx context.Context, orgID, userID strin
 	if err != nil {
 		return nil, fmt.Errorf("courses: list enrolled courses: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	return scanCoursesWithRole(rows)
 }
 
@@ -124,7 +124,7 @@ func (r *repository) ListSections(ctx context.Context, courseID string) ([]Secti
 	if err != nil {
 		return nil, fmt.Errorf("courses: list sections: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]Section, 0)
 	for rows.Next() {
 		var s Section
@@ -178,7 +178,7 @@ func (r *repository) ListResources(ctx context.Context, courseID string) ([]Reso
 	if err != nil {
 		return nil, fmt.Errorf("courses: list resources: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]Resource, 0)
 	for rows.Next() {
 		var res Resource
@@ -249,7 +249,7 @@ func (r *repository) ListEnrolments(ctx context.Context, courseID string) ([]Enr
 	if err != nil {
 		return nil, fmt.Errorf("courses: list enrolments: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]Enrolment, 0)
 	for rows.Next() {
 		var e Enrolment

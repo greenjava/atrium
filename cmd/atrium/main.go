@@ -111,7 +111,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer application.Close()
+	defer func() { _ = application.Close() }()
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
@@ -183,7 +183,7 @@ func createAdmin(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer application.Close()
+	defer func() { _ = application.Close() }()
 	if err := application.CreateAdmin(context.Background(), *email, *password, *name); err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func pluginsCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer runtime.Close(context.Background())
+	defer func() { _ = runtime.Close(context.Background()) }()
 	out, err := json.MarshalIndent(runtime.List(), "", "  ")
 	if err != nil {
 		return err

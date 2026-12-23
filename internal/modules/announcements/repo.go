@@ -37,7 +37,7 @@ func (r *repository) ListByCourse(ctx context.Context, courseID string) ([]Annou
 	if err != nil {
 		return nil, fmt.Errorf("announcements: list: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]Announcement, 0)
 	for rows.Next() {
 		var a Announcement

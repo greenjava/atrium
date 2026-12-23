@@ -177,8 +177,9 @@ a module or extension point.
 ## Testing and guardrails
 
 The project treats tests as the contract that makes AI-assisted changes safe.
-`make check` (and CI) runs:
+`make check` (and GitHub Actions CI) runs:
 
+- Go formatting check, `go vet`, and `golangci-lint`;
 - Go unit and integration tests with the race detector (`go test -race ./...`);
 - HTTP end-to-end tests against a real SQLite database and full middleware;
 - authorization matrix tests for every service action;
@@ -187,7 +188,11 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - plugin runtime tests: manifest validation, sandbox timeout recovery,
   example plugin actions, event dispatch and per-plugin storage persistence;
 - translation key and placeholder parity tests between `en.json` and `fr.json`;
-- frontend type-checking (`tsc --noEmit`) and production build.
+- frontend linting (Biome), type-checking (`tsc --noEmit`) and production build.
+
+CI is split into four jobs: backend lint/tests with coverage artifact,
+frontend lint/build, binary build plus smoke test (serving the SPA, API and
+example plugins), and security checks (`govulncheck` and `npm audit`).
 
 Each module has a definition of done: migrations, service authorization and
 validation tests, HTTP contract tests, translations for user-facing strings,

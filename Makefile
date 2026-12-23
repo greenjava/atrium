@@ -2,7 +2,7 @@ SHELL := /bin/bash
 BIN := bin/atrium
 GOFLAGS ?=
 
-.PHONY: setup web-install web-build build run dev test test-race lint check clean examples-build demo-plugins
+.PHONY: setup web-install web-build build run dev test test-race test-cover fmt-check lint check clean examples-build demo-plugins
 
 setup:
 	go mod download
@@ -35,9 +35,22 @@ test: web-build
 test-race: web-build
 	go test -race ./...
 
-lint:
+test-cover: web-build
+	go test -race -shuffle=on -covermode=atomic -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -n 1
+
+fmt-check:
+	@files=$$(gofmt -l cmd internal web/*.go); \
+	if [ -n "$$files" ]; then echo "Files need gofmt:"; echo "$$files"; exit 1; fi
+
+lint: fmt-check
 	go vet ./...
-	cd web && npm run typecheck
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		golangci-lint run ./...; \
+	else \
+		echo "golangci-lint not installed; skipping (install github.com/golangci/golangci-lint/v2/cmd/golangci-lint)"; \
+	fi
+	cd web && npm run lint && npm run typecheck
 
 check: lint test-race
 

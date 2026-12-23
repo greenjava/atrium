@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, ApiError, type Assignment, type AssignmentDetail } from '../api';
+import { api, type ApiError, type Assignment, type AssignmentDetail } from '../api';
 import { ErrorMessage } from './ErrorMessage';
 import { useI18n } from '../i18n';
 

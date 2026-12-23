@@ -98,7 +98,7 @@ func (s *Service) List(ctx context.Context, orgID string, limit int) ([]Entry, e
 	if err != nil {
 		return nil, fmt.Errorf("audit: list events: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	entries := make([]Entry, 0)
 	for rows.Next() {

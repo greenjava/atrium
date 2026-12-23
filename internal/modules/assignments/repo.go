@@ -38,7 +38,7 @@ func (r *repository) ListAssignmentsByCourse(ctx context.Context, courseID strin
 	if err != nil {
 		return nil, fmt.Errorf("assignments: list assignments: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]Assignment, 0)
 	for rows.Next() {
 		var a Assignment
@@ -112,7 +112,7 @@ func (r *repository) ListSubmissionsByAssignment(ctx context.Context, assignment
 	if err != nil {
 		return nil, fmt.Errorf("assignments: list submissions: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	return scanSubmissions(rows)
 }
 
@@ -125,7 +125,7 @@ func (r *repository) ListSubmissionsByUserInCourse(ctx context.Context, courseID
 	if err != nil {
 		return nil, fmt.Errorf("assignments: list own submissions: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	subs, err := scanSubmissions(rows)
 	if err != nil {
 		return nil, err
@@ -200,7 +200,7 @@ func (r *repository) CountSubmissionsByCourse(ctx context.Context, courseID stri
 	if err != nil {
 		return nil, fmt.Errorf("assignments: count submissions: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]submissionCounts{}
 	for rows.Next() {
 		var id string

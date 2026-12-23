@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, ApiError, type Announcement, type Assignment, type CourseDetail, type Resource, type ResourceType } from '../api';
+import { api, type ApiError, type Announcement, type Assignment, type CourseDetail, type Resource, type ResourceType } from '../api';
 import { AssignmentCard } from '../components/AssignmentCard';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';

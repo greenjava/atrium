@@ -2,9 +2,11 @@
 package quizzes
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/jwaechter/atrium/internal/platform/audit"
@@ -17,14 +19,15 @@ import (
 
 // Sentinel errors.
 var (
-	ErrForbidden         = errors.New("quizzes: forbidden")
-	ErrQuestionNotFound  = errors.New("quizzes: question not found")
-	ErrQuizNotFound      = errors.New("quizzes: quiz not found")
-	ErrAttemptNotFound   = errors.New("quizzes: attempt not found")
-	ErrQuestionInUse     = errors.New("quizzes: question is used by a quiz")
-	ErrAttemptsExhausted = errors.New("quizzes: attempts exhausted")
-	ErrQuizClosed        = errors.New("quizzes: quiz is closed")
-	ErrQuizEmpty         = errors.New("quizzes: quiz has no questions")
+	ErrForbidden          = errors.New("quizzes: forbidden")
+	ErrQuestionNotFound   = errors.New("quizzes: question not found")
+	ErrQuizNotFound       = errors.New("quizzes: quiz not found")
+	ErrAttemptNotFound    = errors.New("quizzes: attempt not found")
+	ErrQuestionInUse      = errors.New("quizzes: question is used by a quiz")
+	ErrAttemptsExhausted  = errors.New("quizzes: attempts exhausted")
+	ErrQuizClosed         = errors.New("quizzes: quiz is closed")
+	ErrQuizEmpty          = errors.New("quizzes: quiz has no questions")
+	ErrAttachmentNotFound = errors.New("quizzes: question attachment not found")
 )
 
 // ValidationError carries per-field validation messages.
@@ -57,9 +60,14 @@ func Migrations() []database.Migration {
 	if err != nil {
 		panic(fmt.Sprintf("quizzes: read migration 0002: %v", err))
 	}
+	third, err := migrationsFS.ReadFile("migrations/0003_attachments.sql")
+	if err != nil {
+		panic(fmt.Sprintf("quizzes: read migration 0003: %v", err))
+	}
 	return []database.Migration{
 		{Module: "quizzes", Version: 1, Name: "init", SQL: string(first)},
 		{Module: "quizzes", Version: 2, Name: "advanced", SQL: string(second)},
+		{Module: "quizzes", Version: 3, Name: "attachments", SQL: string(third)},
 	}
 }
 
@@ -76,12 +84,28 @@ const (
 	ReviewNever      = "never"
 )
 
+// FileStore stores question image attachments.
+type FileStore interface {
+	Save(ctx context.Context, key string, data []byte) error
+	Open(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
+}
+
 // QuestionOption is a single choice of a multiple-choice question.
 type QuestionOption struct {
 	ID        string `json:"id"`
 	Text      string `json:"text"`
 	Position  int    `json:"position"`
 	IsCorrect *bool  `json:"is_correct,omitempty"`
+}
+
+// Attachment is an image attached to a quiz question.
+type Attachment struct {
+	ID        string `json:"id"`
+	FileName  string `json:"file_name"`
+	MimeType  string `json:"mime_type"`
+	FileSize  int    `json:"file_size"`
+	CreatedAt string `json:"created_at"`
 }
 
 // Question is a multiple-choice question in a course question bank.
@@ -94,6 +118,7 @@ type Question struct {
 	MultipleAnswers bool             `json:"multiple_answers"`
 	PartialCredit   bool             `json:"partial_credit"`
 	Options         []QuestionOption `json:"options"`
+	Attachment      *Attachment      `json:"attachment,omitempty"`
 	CreatedBy       string           `json:"created_by"`
 	CreatedAt       string           `json:"created_at"`
 	UpdatedAt       string           `json:"updated_at"`
@@ -145,6 +170,7 @@ type QuizQuestion struct {
 	PartialCredit   bool             `json:"partial_credit"`
 	Position        int              `json:"position"`
 	Options         []QuestionOption `json:"options"`
+	Attachment      *Attachment      `json:"attachment,omitempty"`
 }
 
 // QuizDetail is a quiz with its ordered questions.
@@ -214,6 +240,7 @@ type Service struct {
 	users    directory.Users
 	audit    audit.Recorder
 	notifier notify.Notifier
+	files    FileStore
 	now      func() time.Time
 }
 

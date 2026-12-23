@@ -177,6 +177,16 @@ export function QuizzesPage() {
     void run(() => api.deleteQuestion(questionId));
   };
 
+  const uploadAttachment = (questionId: string, file: File | null) => {
+    if (!file) return;
+    void run(() => api.uploadQuestionAttachment(questionId, file));
+  };
+
+  const deleteAttachment = (questionId: string) => {
+    if (!window.confirm(t('questions.removeAttachmentConfirm'))) return;
+    void run(() => api.deleteQuestionAttachment(questionId));
+  };
+
   const createQuiz = (event: FormEvent) => {
     event.preventDefault();
     if (!id) return;
@@ -391,6 +401,42 @@ export function QuizzesPage() {
                     {t('questions.delete')}
                   </button>
                 </div>
+                {question.attachment && (
+                  <div className="stack">
+                    <img
+                      className="question-attachment"
+                      src={api.questionAttachmentUrl(question.id, question.attachment.created_at)}
+                      alt={question.attachment.file_name}
+                    />
+                    <div className="metadata">
+                      {t('questions.attachment')}: {question.attachment.file_name}{' '}
+                      <button
+                        type="button"
+                        className="btn btn-small btn-ghost"
+                        disabled={busy}
+                        onClick={() => deleteAttachment(question.id)}
+                      >
+                        {t('questions.removeAttachment')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <label className="field">
+                  <span>
+                    {question.attachment
+                      ? t('questions.replaceAttachment')
+                      : t('questions.uploadAttachment')}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    disabled={busy}
+                    onChange={(event) => {
+                      uploadAttachment(question.id, event.target.files?.[0] ?? null);
+                      event.target.value = '';
+                    }}
+                  />
+                </label>
                 <ul className="resource-list">
                   {question.options.map((option) => (
                     <li key={option.id} className="option-line">
@@ -724,6 +770,13 @@ export function QuizzesPage() {
                     <legend>
                       {question.position}. {question.prompt} ({question.points})
                     </legend>
+                    {question.attachment && (
+                      <img
+                        className="question-attachment"
+                        src={api.questionAttachmentUrl(question.id, question.attachment.created_at)}
+                        alt={question.attachment.file_name}
+                      />
+                    )}
                     {question.type === 'short_answer' ? (
                       <label className="field">
                         <span>{t('questions.shortAnswerLabel')}</span>

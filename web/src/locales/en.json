@@ -171,7 +171,12 @@
     "typeShortAnswer": "Short answer",
     "shortAnswerLabel": "Short answer",
     "acceptedAnswerLabel": "Accepted answer {index}",
-    "partialCreditLabel": "Partial credit"
+    "partialCreditLabel": "Partial credit",
+    "attachment": "Attachment",
+    "uploadAttachment": "Add an image (PNG, JPEG, GIF or WebP, max 5 MiB)",
+    "replaceAttachment": "Replace image",
+    "removeAttachment": "Remove image",
+    "removeAttachmentConfirm": "Remove this question image?"
   },
   "groups": {
     "open": "Groups",
@@ -431,7 +436,8 @@
     "lti_tool_not_found": "LTI tool not found.",
     "notification_not_found": "Notification not found.",
     "grade_category_not_found": "Gradebook category not found.",
-    "file_not_found": "File not found."
+    "file_not_found": "File not found.",
+    "question_attachment_not_found": "Question attachment not found."
   },
   "reports": {
     "open": "Reports",

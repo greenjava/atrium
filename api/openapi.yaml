@@ -2965,6 +2965,72 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /questions/{questionId}/attachment:
+    parameters:
+      - name: questionId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Upload or replace a question image attachment (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Attachment uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionAttachment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    get:
+      summary: Get a question image attachment (course reader)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Image content
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Remove a question image attachment (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/quizzes:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -3764,6 +3830,20 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
+    QuestionAttachment:
+      type: object
+      required: [id, file_name, mime_type, file_size, created_at]
+      properties:
+        id:
+          type: string
+        file_name:
+          type: string
+        mime_type:
+          type: string
+        file_size:
+          type: integer
+        created_at:
+          type: string
     QuestionOption:
       type: object
       required: [id, text, position]
@@ -3800,6 +3880,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/QuestionOption'
+        attachment:
+          $ref: '#/components/schemas/QuestionAttachment'
         created_by:
           type: string
         created_at:
@@ -3904,6 +3986,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/QuestionOption'
+        attachment:
+          $ref: '#/components/schemas/QuestionAttachment'
     QuizDetail:
       allOf:
         - $ref: '#/components/schemas/Quiz'

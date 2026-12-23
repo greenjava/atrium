@@ -167,6 +167,14 @@ export interface QuestionOption {
   is_correct?: boolean;
 }
 
+export interface QuestionAttachment {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  created_at: string;
+}
+
 export interface Question {
   id: string;
   course_id: string;
@@ -176,6 +184,7 @@ export interface Question {
   multiple_answers: boolean;
   partial_credit: boolean;
   options: QuestionOption[];
+  attachment?: QuestionAttachment;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -222,6 +231,7 @@ export interface QuizQuestion {
   partial_credit: boolean;
   position: number;
   options: QuestionOption[];
+  attachment?: QuestionAttachment;
 }
 
 export interface QuizDetail extends Quiz {
@@ -839,6 +849,52 @@ export const api = {
   updateQuestion: (id: string, input: QuestionInput) =>
     request<Question>(`/questions/${id}`, { method: 'PUT', body: input }),
   deleteQuestion: (id: string) => request<void>(`/questions/${id}`, { method: 'DELETE' }),
+  uploadQuestionAttachment: async (questionId: string, file: File): Promise<QuestionAttachment> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/questions/${questionId}/attachment`, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!response.ok) {
+      const envelope = payload as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined;
+      const err = envelope?.error;
+      if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      throw new ApiError(
+        response.status,
+        err?.code ?? 'http_error',
+        err?.message ?? response.statusText,
+        err?.fields,
+      );
+    }
+    return payload as QuestionAttachment;
+  },
+  deleteQuestionAttachment: (questionId: string) =>
+    request<void>(`/questions/${questionId}/attachment`, { method: 'DELETE' }),
+  questionAttachmentUrl: (questionId: string, version = '') =>
+    `/api/v1/questions/${questionId}/attachment${version ? `?v=${encodeURIComponent(version)}` : ''}`,
   listQuizzes: (courseId: string) => request<{ quizzes: Quiz[] }>(`/courses/${courseId}/quizzes`),
   createQuiz: (
     courseId: string,

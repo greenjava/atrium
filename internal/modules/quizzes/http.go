@@ -2,7 +2,10 @@ package quizzes
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
@@ -25,6 +28,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("POST /api/v1/courses/{courseId}/questions", mw(http.HandlerFunc(h.createQuestion)))
 	mux.Handle("PUT /api/v1/questions/{id}", mw(http.HandlerFunc(h.updateQuestion)))
 	mux.Handle("DELETE /api/v1/questions/{id}", mw(http.HandlerFunc(h.deleteQuestion)))
+	mux.Handle("POST /api/v1/questions/{id}/attachment", mw(http.HandlerFunc(h.uploadAttachment)))
+	mux.Handle("GET /api/v1/questions/{id}/attachment", mw(http.HandlerFunc(h.getAttachment)))
+	mux.Handle("DELETE /api/v1/questions/{id}/attachment", mw(http.HandlerFunc(h.deleteAttachment)))
 	mux.Handle("GET /api/v1/courses/{courseId}/quizzes", mw(http.HandlerFunc(h.listQuizzes)))
 	mux.Handle("POST /api/v1/courses/{courseId}/quizzes", mw(http.HandlerFunc(h.createQuiz)))
 	mux.Handle("GET /api/v1/quizzes/{id}", mw(http.HandlerFunc(h.getQuiz)))
@@ -109,6 +115,67 @@ func (h *Handler) deleteQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.DeleteQuestion(r.Context(), p, r.PathValue("id")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+(1<<20))
+	if err := r.ParseMultipartForm(maxAttachmentBytes + (1 << 20)); err != nil { //nolint:gosec // body is bounded with MaxBytesReader above
+		httpapi.BadRequest(w, "validation_error", "Invalid upload", map[string]string{"file": "must be an image up to 5 MiB"})
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpapi.BadRequest(w, "validation_error", "Invalid upload", map[string]string{"file": "is required"})
+		return
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
+	if err != nil {
+		httpapi.BadRequest(w, "validation_error", "Invalid upload", map[string]string{"file": "could not be read"})
+		return
+	}
+	attachment, err := h.svc.UploadQuestionAttachment(r.Context(), p, r.PathValue("id"), header.Filename, data)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, attachment)
+}
+
+func (h *Handler) getAttachment(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	attachment, reader, err := h.svc.GetQuestionAttachment(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	defer func() { _ = reader.Close() }()
+	w.Header().Set("Content-Type", attachment.MimeType)
+	w.Header().Set("Content-Disposition", `inline; filename*=UTF-8''`+url.PathEscape(attachment.FileName))
+	w.Header().Set("Content-Length", strconv.Itoa(attachment.FileSize))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, reader)
+}
+
+func (h *Handler) deleteAttachment(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteQuestionAttachment(r.Context(), p, r.PathValue("id")); err != nil {
 		writeServiceError(w, err)
 		return
 	}
@@ -258,6 +325,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.NotFound(w, "course.not_found", "Course not found")
 	case errors.Is(err, ErrQuestionNotFound):
 		httpapi.NotFound(w, "question.not_found", "Question not found")
+	case errors.Is(err, ErrAttachmentNotFound):
+		httpapi.NotFound(w, "question_attachment_not_found", "Question attachment not found")
 	case errors.Is(err, ErrQuizNotFound):
 		httpapi.NotFound(w, "quiz.not_found", "Quiz not found")
 	case errors.Is(err, ErrAttemptNotFound):

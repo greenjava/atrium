@@ -463,3 +463,85 @@ func (r *repository) ListAttemptAnswers(ctx context.Context, attemptID string) (
 	}
 	return out, nil
 }
+
+func (r *repository) GetAttachment(ctx context.Context, questionID string) (Attachment, error) {
+	var a Attachment
+	err := r.db.QueryRowContext(ctx, r.db.Rebind(
+		`SELECT id, file_name, mime_type, file_size, created_at
+		 FROM question_attachments WHERE question_id = ?`), questionID).
+		Scan(&a.ID, &a.FileName, &a.MimeType, &a.FileSize, &a.CreatedAt)
+	if database.IsNoRows(err) {
+		return Attachment{}, ErrAttachmentNotFound
+	}
+	if err != nil {
+		return Attachment{}, fmt.Errorf("quizzes: get attachment: %w", err)
+	}
+	return a, nil
+}
+
+func (r *repository) UpsertAttachment(ctx context.Context, questionID string, a Attachment) error {
+	return r.db.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, r.db.Rebind(
+			`DELETE FROM question_attachments WHERE question_id = ?`), questionID); err != nil {
+			return fmt.Errorf("quizzes: clear attachment: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, r.db.Rebind(
+			`INSERT INTO question_attachments (question_id, id, file_name, mime_type, file_size, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?)`),
+			questionID, a.ID, a.FileName, a.MimeType, a.FileSize, a.CreatedAt); err != nil {
+			return fmt.Errorf("quizzes: insert attachment: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *repository) DeleteAttachment(ctx context.Context, questionID string) error {
+	if _, err := r.db.ExecContext(ctx, r.db.Rebind(
+		`DELETE FROM question_attachments WHERE question_id = ?`), questionID); err != nil {
+		return fmt.Errorf("quizzes: delete attachment: %w", err)
+	}
+	return nil
+}
+
+func (r *repository) ListAttachmentIDsByCourse(ctx context.Context, courseID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
+		`SELECT a.id FROM question_attachments a
+		 JOIN questions q ON q.id = a.question_id
+		 WHERE q.course_id = ? ORDER BY a.id`), courseID)
+	if err != nil {
+		return nil, fmt.Errorf("quizzes: list attachment ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("quizzes: scan attachment id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("quizzes: iterate attachment ids: %w", err)
+	}
+	return ids, nil
+}
+
+func (r *repository) ListAllAttachmentIDs(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(`SELECT id FROM question_attachments ORDER BY id`))
+	if err != nil {
+		return nil, fmt.Errorf("quizzes: list all attachment ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("quizzes: scan attachment id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("quizzes: iterate attachment ids: %w", err)
+	}
+	return ids, nil
+}

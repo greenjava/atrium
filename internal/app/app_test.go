@@ -2783,4 +2783,86 @@ func TestCourseCompletionFlow(t *testing.T) {
 	}
 }
 
+func TestQuestionAttachmentFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Visual Quiz"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	question := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Which shape?", "points": 1,
+		"options": []map[string]any{
+			{"text": "Square", "is_correct": true}, {"text": "Circle", "is_correct": false},
+		},
+	})
+	expectStatus(t, question, http.StatusCreated)
+	questionID, _ := question.data["id"].(string)
+	imageBytes := testImagePNG(t)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	part, err := form.CreateFormFile("file", "shape.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(imageBytes)
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/questions/"+questionID+"/attachment", &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", alice.csrf)
+	resp, err := alice.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload question attachment: %d %s", resp.StatusCode, raw)
+	}
+	attachment := bob.get("/api/v1/questions/" + questionID + "/attachment")
+	expectStatus(t, attachment, http.StatusOK)
+	if !bytes.Equal(attachment.raw, imageBytes) {
+		t.Fatal("attachment bytes mismatch")
+	}
+	questions := alice.get("/api/v1/courses/" + courseID + "/questions")
+	expectStatus(t, questions, http.StatusOK)
+	q := questions.data["questions"].([]any)[0].(map[string]any)
+	if q["attachment"].(map[string]any)["file_name"] != "shape.png" {
+		t.Fatalf("question attachment metadata missing: %s", questions.raw)
+	}
+	quiz := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{"title": "Visual"})
+	expectStatus(t, quiz, http.StatusCreated)
+	quizID, _ := quiz.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{"question_ids": []string{questionID}}), http.StatusOK)
+	detail := bob.get("/api/v1/quizzes/" + quizID)
+	expectStatus(t, detail, http.StatusOK)
+	quizQuestion := detail.data["questions"].([]any)[0].(map[string]any)
+	if quizQuestion["attachment"].(map[string]any)["mime_type"] != "image/png" {
+		t.Fatalf("student quiz question missing attachment: %s", detail.raw)
+	}
+	expectStatus(t, bob.delete("/api/v1/questions/"+questionID+"/attachment"), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/questions/"+questionID+"/attachment"), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/questions/"+questionID+"/attachment"), http.StatusNotFound)
+}
+
 func ptr(s string) *string { return &s }

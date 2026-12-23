@@ -171,7 +171,12 @@
     "typeShortAnswer": "Réponse courte",
     "shortAnswerLabel": "Réponse courte",
     "acceptedAnswerLabel": "Réponse acceptée {index}",
-    "partialCreditLabel": "Crédit partiel"
+    "partialCreditLabel": "Crédit partiel",
+    "attachment": "Pièce jointe",
+    "uploadAttachment": "Ajouter une image (PNG, JPEG, GIF ou WebP, 5 Mio max)",
+    "replaceAttachment": "Remplacer l’image",
+    "removeAttachment": "Retirer l’image",
+    "removeAttachmentConfirm": "Retirer l’image de cette question ?"
   },
   "groups": {
     "open": "Groupes",
@@ -431,7 +436,8 @@
     "lti_tool_not_found": "Outil LTI introuvable.",
     "notification_not_found": "Notification introuvable.",
     "grade_category_not_found": "Catégorie du carnet de notes introuvable.",
-    "file_not_found": "Fichier introuvable."
+    "file_not_found": "Fichier introuvable.",
+    "question_attachment_not_found": "Pièce jointe de la question introuvable."
   },
   "reports": {
     "open": "Rapports",

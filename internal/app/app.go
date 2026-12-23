@@ -215,6 +215,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder, fileStore)
 	coursesSvc.SetBeforeDelete(assignmentsSvc.CleanupCourseFiles)
 	quizzesSvc := quizzes.NewService(db, coursesSvc, identitySvc, recorder)
+	quizzesSvc.SetFileStore(fileStore)
+	coursesSvc.SetBeforeDelete(quizzesSvc.CleanupCourseFiles)
 	gradebookSvc := gradebook.NewService(
 		db, coursesSvc, gradebookRoster{coursesSvc},
 		assignmentGradeSource{assignmentsSvc}, quizGradeSource{quizzesSvc}, recorder,

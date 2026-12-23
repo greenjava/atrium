@@ -267,6 +267,7 @@ func (s *Service) loadQuizQuestions(ctx context.Context, quizID string) ([]QuizQ
 			return nil, err
 		}
 		questions[i].Options = options
+		s.attachQuizQuestionAttachment(ctx, &questions[i])
 	}
 	return questions, nil
 }

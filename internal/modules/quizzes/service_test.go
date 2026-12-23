@@ -1,8 +1,13 @@
 package quizzes
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -708,6 +713,151 @@ func TestAdvancedQuizFeatures(t *testing.T) {
 	} {
 		if _, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", in); err == nil {
 			t.Fatalf("expected validation error for %+v", in)
+		}
+	}
+}
+
+type memoryStore struct{ files map[string][]byte }
+
+func (m *memoryStore) Save(_ context.Context, key string, data []byte) error {
+	m.files[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *memoryStore) Open(_ context.Context, key string) (io.ReadCloser, error) {
+	data, ok := m.files[key]
+	if !ok {
+		return nil, errors.New("missing")
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func (m *memoryStore) Delete(_ context.Context, key string) error {
+	delete(m.files, key)
+	return nil
+}
+
+func TestQuestionAttachments(t *testing.T) {
+	e := newEnv(t)
+	store := &memoryStore{files: map[string][]byte{}}
+	e.svc.SetFileStore(store)
+	ctx := context.Background()
+	q, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", singleQuestionInput("With image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := buf.Bytes()
+
+	if _, err := e.svc.UploadQuestionAttachment(ctx, e.student, q.ID, "x.png", pngBytes); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("student upload: expected forbidden, got %v", err)
+	}
+	if _, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q.ID, "x.txt", []byte("text")); err == nil {
+		t.Fatal("expected invalid image validation error")
+	}
+	if _, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q.ID, "empty.png", nil); err == nil {
+		t.Fatal("expected empty file validation error")
+	}
+	att, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q.ID, "diagram.png", pngBytes)
+	if err != nil {
+		t.Fatalf("upload attachment: %v", err)
+	}
+	if att.FileName != "diagram.png" || att.MimeType != "image/png" || att.FileSize != len(pngBytes) {
+		t.Fatalf("unexpected attachment: %+v", att)
+	}
+	list, err := e.svc.ListQuestions(ctx, e.teacher, "course1")
+	if err != nil || len(list) != 1 || list[0].Attachment == nil || list[0].Attachment.ID != att.ID {
+		t.Fatalf("question list should include attachment: %+v err=%v", list, err)
+	}
+	gotAtt, reader, err := e.svc.GetQuestionAttachment(ctx, e.student, q.ID)
+	if err != nil || gotAtt.ID != att.ID {
+		t.Fatalf("student get attachment: %+v err=%v", gotAtt, err)
+	}
+	gotBytes, _ := io.ReadAll(reader)
+	_ = reader.Close()
+	if !bytes.Equal(gotBytes, pngBytes) {
+		t.Fatal("attachment bytes mismatch")
+	}
+	if _, _, err := e.svc.GetQuestionAttachment(ctx, e.outsider, q.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("outsider get: expected forbidden, got %v", err)
+	}
+	quiz, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", CreateQuizInput{Title: "Image quiz"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetQuizQuestions(ctx, e.teacher, quiz.ID, SetQuestionsInput{QuestionIDs: []string{q.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := e.svc.GetQuiz(ctx, e.student, quiz.ID)
+	if err != nil || len(detail.Questions) != 1 || detail.Questions[0].Attachment == nil || detail.Questions[0].Attachment.ID != att.ID {
+		t.Fatalf("student quiz detail should include attachment: %+v err=%v", detail, err)
+	}
+	keys, err := e.svc.BackupFileKeys(ctx)
+	if err != nil || len(keys) != 1 || keys[0] != att.ID {
+		t.Fatalf("BackupFileKeys: %v err=%v", keys, err)
+	}
+	// Replacing an attachment deletes the old object.
+	firstID := att.ID
+	replaced, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q.ID, "new.png", pngBytes)
+	if err != nil || replaced.ID == firstID {
+		t.Fatalf("replace attachment: %+v err=%v", replaced, err)
+	}
+	if _, ok := store.files[firstID]; ok {
+		t.Fatal("old attachment should be deleted")
+	}
+	if err := e.svc.DeleteQuestionAttachment(ctx, e.student, q.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("student delete: expected forbidden, got %v", err)
+	}
+	if err := e.svc.DeleteQuestionAttachment(ctx, e.teacher, q.ID); err != nil {
+		t.Fatalf("DeleteQuestionAttachment: %v", err)
+	}
+	if err := e.svc.DeleteQuestionAttachment(ctx, e.teacher, q.ID); !errors.Is(err, ErrAttachmentNotFound) {
+		t.Fatalf("expected ErrAttachmentNotFound, got %v", err)
+	}
+	if _, ok := store.files[replaced.ID]; ok {
+		t.Fatal("deleted attachment content should be removed")
+	}
+	// Course cleanup and question deletion remove stored files.
+	q2, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", singleQuestionInput("Cleanup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att2, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q2.ID, "a.png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.CleanupCourseFiles(ctx, "course1"); err != nil {
+		t.Fatalf("CleanupCourseFiles: %v", err)
+	}
+	if _, ok := store.files[att2.ID]; ok {
+		t.Fatal("course cleanup should remove attachment")
+	}
+	q3, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", singleQuestionInput("Delete question"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att3, err := e.svc.UploadQuestionAttachment(ctx, e.teacher, q3.ID, "b.png", pngBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.DeleteQuestion(ctx, e.teacher, q3.ID); err != nil {
+		t.Fatalf("DeleteQuestion: %v", err)
+	}
+	if _, ok := store.files[att3.ID]; ok {
+		t.Fatal("deleting question should remove attachment")
+	}
+	actions := map[string]bool{}
+	for _, event := range e.recorder.events {
+		actions[event.Action] = true
+	}
+	for _, want := range []string{"question.attachment.uploaded", "question.attachment.deleted"} {
+		if !actions[want] {
+			t.Errorf("missing audit event %q", want)
 		}
 	}
 }

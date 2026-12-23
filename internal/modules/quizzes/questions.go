@@ -32,6 +32,7 @@ func (s *Service) ListQuestions(ctx context.Context, p auth.Principal, courseID 
 			return nil, err
 		}
 		questions[i].Options = options
+		s.attachQuestionAttachment(ctx, &questions[i])
 	}
 	return questions, nil
 }
@@ -130,11 +131,15 @@ func (s *Service) DeleteQuestion(ctx context.Context, p auth.Principal, question
 	if used {
 		return ErrQuestionInUse
 	}
+	attachment, attachErr := s.repo.GetAttachment(ctx, questionID)
 	if err := s.repo.DeleteQuestion(ctx, questionID); err != nil {
 		if strings.Contains(strings.ToUpper(err.Error()), "FOREIGN KEY") {
 			return ErrQuestionInUse
 		}
 		return err
+	}
+	if attachErr == nil && s.files != nil {
+		_ = s.files.Delete(ctx, attachment.ID)
 	}
 	_ = s.audit.Record(ctx, audit.Event{
 		OrgID: p.OrgID, ActorID: p.UserID, Action: "question.deleted",

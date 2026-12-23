@@ -17,7 +17,7 @@ The first milestone implements the core platform:
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - cohorts, course groups and bulk cohort enrolment for simplified registration;
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
-- question bank with multiple-choice and short-answer questions, partial credit, pass scores, review modes and auto-graded attempts;
+- question bank with multiple-choice and short-answer questions, optional question images, partial credit, pass scores, review modes and auto-graded attempts;
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
 - SCORM package import, authenticated content serving and a lightweight SCORM 1.2/2004 runtime API with attempt tracking;
 - LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint and launch UI;
@@ -385,9 +385,10 @@ risk; they do not replace code review for security and business logic.
   audio/video up to 25 MiB, up to 200 files per course; they are served as
   authenticated attachments and included in instance backups.
 - Quizzes support multiple-choice (with optional partial credit) and
-  short-answer questions, pass scores and review modes. Question editing in the
-  UI is limited to create/delete while PUT update exists in API; image
-  attachments and timed attempts are not implemented yet.
+  short-answer questions, pass scores, review modes and one image attachment
+  per question (PNG/JPEG/GIF/WebP up to 5 MiB). Question editing in the UI is
+  limited to create/delete while PUT update exists in API; timed attempts and
+  multiple/general file attachments per question are not implemented yet.
 - SCORM support covers package import, content serving and a lightweight
   SCORM 1.2/2004 `API`/`API_1484_11` bridge posting completion/score state; it
   does not implement sequencing/navigation or full RTE data models. LTI 1.3
@@ -413,8 +414,8 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing, question
-attachments, group-restricted activities/groupings, SAML and SCIM.
+Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing,
+group-restricted activities/groupings, SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

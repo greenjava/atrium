@@ -25,6 +25,10 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_OIDC_CLIENT_SECRET", "")
 	t.Setenv("ATRIUM_OIDC_REDIRECT_URL", "")
 	t.Setenv("ATRIUM_OIDC_LABEL", "")
+	t.Setenv("ATRIUM_BACKUP_DIR", "")
+	t.Setenv("ATRIUM_BACKUP_INTERVAL_HOURS", "")
+	t.Setenv("ATRIUM_BACKUP_RETENTION", "")
+	t.Setenv("ATRIUM_JOBS_POLL_SECONDS", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -54,6 +58,10 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.AuthRateLimit != 60 || cfg.TrustProxy || cfg.OIDCLabel != "SSO" || cfg.OIDCIssuer != "" {
 		t.Fatalf("unexpected auth defaults: %+v", cfg)
+	}
+	if cfg.BackupDir != "backups" || cfg.BackupInterval != 24*time.Hour || cfg.BackupRetention != 7 ||
+		cfg.JobsPollInterval != time.Minute {
+		t.Fatalf("unexpected jobs/backup defaults: %+v", cfg)
 	}
 }
 
@@ -92,6 +100,10 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_OIDC_CLIENT_SECRET", "oidc-secret")
 	t.Setenv("ATRIUM_OIDC_REDIRECT_URL", "https://lms.example.com/api/v1/auth/oidc/callback")
 	t.Setenv("ATRIUM_OIDC_LABEL", "ENT")
+	t.Setenv("ATRIUM_BACKUP_DIR", "/var/backups/atrium")
+	t.Setenv("ATRIUM_BACKUP_INTERVAL_HOURS", "12")
+	t.Setenv("ATRIUM_BACKUP_RETENTION", "14")
+	t.Setenv("ATRIUM_JOBS_POLL_SECONDS", "30")
 
 	cfg, err := Load()
 	if err != nil {
@@ -124,6 +136,10 @@ func TestLoadOverrides(t *testing.T) {
 		cfg.OIDCRedirectURL != "https://lms.example.com/api/v1/auth/oidc/callback" || cfg.OIDCLabel != "ENT" {
 		t.Fatalf("unexpected auth overrides: %+v", cfg)
 	}
+	if cfg.BackupDir != "/var/backups/atrium" || cfg.BackupInterval != 12*time.Hour ||
+		cfg.BackupRetention != 14 || cfg.JobsPollInterval != 30*time.Second {
+		t.Fatalf("unexpected jobs/backup overrides: %+v", cfg)
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -151,6 +167,9 @@ func TestLoadErrors(t *testing.T) {
 		{"negative rate limit", "ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "-1"},
 		{"bad trust proxy", "ATRIUM_TRUST_PROXY", "maybe"},
 		{"bad oidc issuer", "ATRIUM_OIDC_ISSUER", "idp.example.com"},
+		{"bad backup hours", "ATRIUM_BACKUP_INTERVAL_HOURS", "0"},
+		{"bad backup retention", "ATRIUM_BACKUP_RETENTION", "0"},
+		{"bad jobs poll", "ATRIUM_JOBS_POLL_SECONDS", "-1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,6 +203,9 @@ func TestValidate(t *testing.T) {
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCIssuer: "idp.example.com", OIDCClientID: "c"},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCIssuer: "https://idp.example.com"},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCRedirectURL: "ftp://callback"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, JobsPollInterval: -time.Second},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, BackupDir: "backups", BackupInterval: 0, BackupRetention: 1},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, BackupDir: "backups", BackupInterval: time.Hour, BackupRetention: 0},
 	}
 	for i, cfg := range invalid {
 		if err := cfg.Validate(); err == nil {

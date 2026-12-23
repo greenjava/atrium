@@ -46,6 +46,10 @@ type Config struct {
 	OIDCLabel        string
 	AuthRateLimit    int
 	TrustProxy       bool
+	BackupDir        string
+	BackupInterval   time.Duration
+	BackupRetention  int
+	JobsPollInterval time.Duration
 }
 
 // Load builds a Config from the process environment.
@@ -83,6 +87,10 @@ func Load() (Config, error) {
 		OIDCRedirectURL:  os.Getenv("ATRIUM_OIDC_REDIRECT_URL"),
 		OIDCLabel:        env("ATRIUM_OIDC_LABEL", "SSO"),
 		AuthRateLimit:    60,
+		BackupDir:        env("ATRIUM_BACKUP_DIR", "backups"),
+		BackupInterval:   24 * time.Hour,
+		BackupRetention:  7,
+		JobsPollInterval: time.Minute,
 	}
 
 	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
@@ -135,6 +143,19 @@ func Load() (Config, error) {
 	if err := envBool("ATRIUM_TRUST_PROXY", &cfg.TrustProxy); err != nil {
 		return Config{}, err
 	}
+	backupHours := 24
+	if err := envInt("ATRIUM_BACKUP_INTERVAL_HOURS", &backupHours); err != nil {
+		return Config{}, err
+	}
+	cfg.BackupInterval = time.Duration(backupHours) * time.Hour
+	if err := envInt("ATRIUM_BACKUP_RETENTION", &cfg.BackupRetention); err != nil {
+		return Config{}, err
+	}
+	pollSeconds := 60
+	if err := envInt("ATRIUM_JOBS_POLL_SECONDS", &pollSeconds); err != nil {
+		return Config{}, err
+	}
+	cfg.JobsPollInterval = time.Duration(pollSeconds) * time.Second
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -182,7 +203,26 @@ func (c Config) Validate() error {
 	if err := c.validateMail(); err != nil {
 		return err
 	}
-	return c.validateAuth()
+	if err := c.validateAuth(); err != nil {
+		return err
+	}
+	return c.validateJobsAndBackups()
+}
+
+func (c Config) validateJobsAndBackups() error {
+	if c.JobsPollInterval < 0 {
+		return fmt.Errorf("jobs poll interval must not be negative")
+	}
+	if c.BackupDir == "" {
+		return nil
+	}
+	if c.BackupInterval <= 0 {
+		return fmt.Errorf("backup interval must be positive")
+	}
+	if c.BackupRetention < 1 {
+		return fmt.Errorf("backup retention must be at least 1")
+	}
+	return nil
 }
 
 func (c Config) validateAuth() error {

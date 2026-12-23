@@ -17,13 +17,16 @@ The first milestone implements the core platform:
 - cohorts, course groups and bulk cohort enrolment for simplified registration;
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
 - question bank and multiple-choice quizzes with auto-graded attempts and results;
+- versioned backups of the database and stored files, owner backup download and
+  safe CLI restore with automatic pre-restore snapshot;
+- persistent background jobs with schedules, retries, recovery and automatic backups;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
 - a React + TypeScript single-page application embedded in the binary;
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions and
   event hooks, plus example plugins;
-- an owner administration page for member roles, audit log, plugins and system info;
+- an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
 
@@ -117,6 +120,10 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_OIDC_CLIENT_SECRET` | — | OIDC client secret (optional for public clients) |
 | `ATRIUM_OIDC_REDIRECT_URL` | `$PUBLIC_URL/api/v1/auth/oidc/callback` | OIDC redirect URI registered with the provider |
 | `ATRIUM_OIDC_LABEL` | `SSO` | Label of the SSO button on the sign-in page |
+| `ATRIUM_BACKUP_DIR` | `backups` | Directory for automatic backups (empty disables auto backups) |
+| `ATRIUM_BACKUP_INTERVAL_HOURS` | `24` | Interval between automatic backups |
+| `ATRIUM_BACKUP_RETENTION` | `7` | Number of automatic backups kept in `ATRIUM_BACKUP_DIR` |
+| `ATRIUM_JOBS_POLL_SECONDS` | `60` | Background job poll interval (`0` disables the worker) |
 
 ### Single sign-on (OIDC)
 
@@ -135,13 +142,47 @@ atrium [serve] --addr :8080     start the server (applies migrations automatical
 atrium migrate                  apply migrations and exit
 atrium create-admin [flags]     create or promote an organization owner
 atrium plugins list             list discovered WebAssembly plugins
+atrium backup create [-output FILE]
+atrium backup inspect FILE
+atrium backup restore FILE
+atrium jobs run-due             run due background jobs once
+atrium jobs list                list schedules and recent job runs
 atrium version                  print the version
 ```
 
-Self-hosting notes: the SQLite database is a single file next to the binary;
-back it up with `sqlite3 atrium.db ".backup backup.db"` (or stop the server and
-copy the file). Put a reverse proxy (Caddy, Traefik, nginx) in front for TLS
-and set `ATRIUM_COOKIE_SECURE=true`.
+### Backup, restore and jobs
+
+Backups are zip archives (`.atrium-backup`) containing a manifest with SHA-256
+checksums, a logical dump of all database tables and the stored image and
+submission files. Owners can download a backup from the administration page
+(`GET /api/v1/admin/backup`) or from the CLI:
+
+```bash
+./bin/atrium backup create -output atrium-backup.atrium-backup
+./bin/atrium backup inspect atrium-backup.atrium-backup
+# stop the server before restoring
+./bin/atrium backup restore atrium-backup.atrium-backup
+```
+
+`backup restore` validates the archive and schema compatibility, writes an
+automatic pre-restore backup next to the archive, then replaces the database
+rows and restores the stored files in a single database transaction. Archives
+from a different schema version are rejected; migrate/upgrade to the matching
+Atrium version first.
+
+A persistent job runner is started with the server. Default scheduled jobs
+clean expired sessions/reset tokens/MFA challenges hourly, expired invitations
+daily, job history monthly (90-day retention) and create automatic backups in
+`ATRIUM_BACKUP_DIR` every 24 hours. One-shot jobs can be enqueued with retry
+backoff (1, 2, 4… minutes, max 3 attempts), panics are trapped, interrupted
+jobs are recovered after restart and executions are recorded in `job_runs`.
+Use `atrium jobs list` or the administration page to inspect schedules/runs,
+and `atrium jobs run-due` to process due jobs manually.
+
+The SQLite database lives in the configured `ATRIUM_DB_DSN` file; use the
+backup commands rather than copying only the database file because uploads
+live in the file store (`ATRIUM_FILES_DIR` or S3). Put a reverse proxy (Caddy,
+Traefik, nginx) in front for TLS and set `ATRIUM_COOKIE_SECURE=true`.
 
 ## Plugins (WebAssembly)
 
@@ -245,6 +286,8 @@ internal/modules
   groups              organization cohorts and course groups
   forums              course discussion forums, threads and replies
   calendar            course events and assignment/quiz deadlines
+  jobs                persistent background jobs and schedules
+  backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
   audit               audit event storage and read API
   plugins             plugin listing and action HTTP endpoints
@@ -308,8 +351,10 @@ risk; they do not replace code review for security and business logic.
 - Validation messages returned in `error.fields` are English; the UI translates
   stable error codes, and field-level localization will come with the i18n
   server catalogs.
-- No cron/queue worker yet; scheduled tasks will arrive with notifications and
-  assignments. Audit writes are best-effort; plugin event dispatch is
+- Background jobs cover cleanup, job-history pruning and automatic backups;
+  notifications and assignment reminders are not implemented yet. Restore is
+  CLI-only (no online restore endpoint) and plugin data directories are not
+  included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
 - Plugins have no outbound network capability, no database access, no admin UI
   or per-plugin settings form yet, and require a server restart to load or
@@ -344,5 +389,4 @@ LTI 1.3, SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,
-PostgreSQL hardening, multi-tenant support, search, mobile PWA, backup
-restore tooling.
+PostgreSQL hardening, multi-tenant support, search, mobile PWA.

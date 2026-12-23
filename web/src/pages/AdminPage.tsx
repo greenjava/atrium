@@ -5,6 +5,7 @@ import {
   api,
   type Cohort,
   type Invitation,
+  type JobsResponse,
   type MetaResponse,
   type OrgMember,
   type OrgRole,
@@ -29,6 +30,7 @@ export function AdminPage() {
   const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
+  const [jobs, setJobs] = useState<JobsResponse | null>(null);
   const [health, setHealth] = useState<{ status: string; version: string } | null>(null);
   const [auditPage, setAuditPage] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -36,16 +38,25 @@ export function AdminPage() {
 
   const load = useCallback(async () => {
     try {
-      const [memberData, invitationData, cohortData, auditData, pluginData, metaData, healthData] =
-        await Promise.all([
-          api.listMembers(),
-          api.listInvitations(),
-          api.listCohorts(),
-          api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
-          api.listPlugins(),
-          api.meta(),
-          api.health(),
-        ]);
+      const [
+        memberData,
+        invitationData,
+        cohortData,
+        auditData,
+        pluginData,
+        metaData,
+        healthData,
+        jobsData,
+      ] = await Promise.all([
+        api.listMembers(),
+        api.listInvitations(),
+        api.listCohorts(),
+        api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
+        api.listPlugins(),
+        api.meta(),
+        api.health(),
+        api.listAdminJobs(),
+      ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
       setCohorts(cohortData.cohorts);
@@ -53,6 +64,7 @@ export function AdminPage() {
       setPlugins(pluginData.plugins);
       setMeta(metaData);
       setHealth(healthData);
+      setJobs(jobsData);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -501,6 +513,78 @@ export function AdminPage() {
             {t('admin.next')}
           </button>
         </div>
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-backup-heading">
+        <h2 id="admin-backup-heading">{t('admin.backup')}</h2>
+        <p className="muted">{t('admin.backupHint')}</p>
+        <div className="form-actions">
+          <a href={api.adminBackupUrl} className="btn btn-primary" download>
+            {t('admin.backupDownload')}
+          </a>
+        </div>
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-jobs-heading">
+        <h2 id="admin-jobs-heading">{t('admin.jobs')}</h2>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>{t('admin.jobType')}</th>
+                <th>{t('admin.jobInterval')}</th>
+                <th>{t('admin.jobNextRun')}</th>
+                <th>{t('admin.jobLastRun')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(jobs?.schedules ?? []).map((schedule) => (
+                <tr key={schedule.id}>
+                  <td>
+                    <code>{schedule.type}</code>
+                  </td>
+                  <td>{Math.round(schedule.interval_seconds / 60)} min</td>
+                  <td>{formatDate(schedule.next_run_at)}</td>
+                  <td>{schedule.last_run_at ? formatDate(schedule.last_run_at) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <h3>{t('admin.jobRuns')}</h3>
+        {jobs !== null && jobs.runs.length === 0 && (
+          <p className="muted">{t('admin.jobRunsEmpty')}</p>
+        )}
+        {jobs !== null && jobs.runs.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.time')}</th>
+                  <th>{t('admin.jobType')}</th>
+                  <th>{t('admin.status')}</th>
+                  <th>{t('admin.details')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.runs.map((run) => (
+                  <tr key={run.id}>
+                    <td>{formatDate(run.finished_at)}</td>
+                    <td>
+                      <code>{run.job_type}</code>
+                    </td>
+                    <td>
+                      <span className={run.status === 'succeeded' ? 'badge badge-accent' : 'badge'}>
+                        {run.status}
+                      </span>
+                    </td>
+                    <td>{run.error || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="card stack" aria-labelledby="admin-plugins-heading">

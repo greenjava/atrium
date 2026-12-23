@@ -333,7 +333,17 @@
     "editMembers": "Edit members",
     "saveMembers": "Save members",
     "deleteCohortConfirm": "Delete this cohort?",
-    "delete": "Delete"
+    "delete": "Delete",
+    "backup": "Backup",
+    "backupHint": "Download a full archive of the database and stored files. Restore it from the command line while the server is stopped.",
+    "backupDownload": "Download backup",
+    "jobs": "Background jobs",
+    "jobType": "Job",
+    "jobInterval": "Interval",
+    "jobNextRun": "Next run",
+    "jobLastRun": "Last run",
+    "jobRuns": "Recent runs",
+    "jobRunsEmpty": "No job runs yet."
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",

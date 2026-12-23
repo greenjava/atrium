@@ -1354,6 +1354,59 @@ paths:
           $ref: '#/components/responses/Error'
         '403':
           $ref: '#/components/responses/Error'
+  /admin/jobs:
+    get:
+      summary: List scheduled jobs and recent runs (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Schedules and runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedules, runs]
+                properties:
+                  schedules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/JobSchedule'
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/JobRun'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/backup:
+    get:
+      summary: Download a full instance backup archive (owner)
+      description: |
+        Returns a zip archive containing `manifest.json`, `database.json` and
+        the stored files referenced by the database. Restore archives with
+        `atrium backup restore FILE`.
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Backup archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
   /admin/invitations:
     get:
       summary: List organization invitations (owner only)
@@ -3307,6 +3360,43 @@ components:
           type: string
         editable:
           type: boolean
+    JobSchedule:
+      type: object
+      required: [id, type, interval_seconds, enabled, next_run_at, last_run_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        interval_seconds:
+          type: integer
+        enabled:
+          type: boolean
+        next_run_at:
+          type: string
+        last_run_at:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    JobRun:
+      type: object
+      required: [id, job_type, status, started_at, finished_at]
+      properties:
+        id:
+          type: string
+        job_type:
+          type: string
+        status:
+          type: string
+          enum: [succeeded, failed]
+        started_at:
+          type: string
+        finished_at:
+          type: string
+        error:
+          type: string
     Cohort:
       type: object
       required: [id, org_id, name, description, member_ids, member_count, created_by, created_at, updated_at]

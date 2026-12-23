@@ -402,6 +402,19 @@ func (s *Service) AcceptInvitation(ctx context.Context, token, userID, userEmail
 	return orgID, authz.Role(role), nil
 }
 
+// CleanupExpiredInvitations deletes unaccepted invitations whose expiry has
+// passed.
+func (s *Service) CleanupExpiredInvitations(ctx context.Context) (int64, error) {
+	cutoff := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.ExecContext(ctx, s.db.Rebind(
+		`DELETE FROM invitations WHERE accepted_at = '' AND expires_at < ?`), cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("orgs: cleanup expired invitations: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // RevokeInvitation deletes a pending invitation.
 func (s *Service) RevokeInvitation(ctx context.Context, orgID, actorID, invitationID string) error {
 	res, err := s.db.ExecContext(ctx, s.db.Rebind(

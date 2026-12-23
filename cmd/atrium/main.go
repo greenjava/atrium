@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jwaechter/atrium/internal/app"
+	platformbackup "github.com/jwaechter/atrium/internal/platform/backup"
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 	"github.com/jwaechter/atrium/internal/platform/version"
@@ -42,6 +43,10 @@ func run(args []string) error {
 		return createAdmin(args)
 	case "plugins":
 		return pluginsCommand(args)
+	case "backup":
+		return backupCommand(args)
+	case "jobs":
+		return jobsCommand(args)
 	case "version", "--version", "-v":
 		fmt.Println("atrium", version.Version)
 		return nil
@@ -62,6 +67,11 @@ Usage:
   atrium migrate                 apply database migrations and exit
   atrium create-admin [flags]    create or promote an organization owner
   atrium plugins list            list discovered WebAssembly plugins
+  atrium backup create [-output FILE]
+  atrium backup inspect FILE
+  atrium backup restore FILE
+  atrium jobs run-due            run due background jobs once
+  atrium jobs list               list schedules and recent job runs
   atrium version                 print the version
 
 Environment:
@@ -92,6 +102,17 @@ Environment:
   ATRIUM_SMTP_PASSWORD        SMTP password (optional)
   ATRIUM_SMTP_FROM            sender address (default no-reply@localhost)
   ATRIUM_PUBLIC_URL           public base URL for email links (default http://localhost:8080)
+  ATRIUM_OIDC_ISSUER          OpenID Connect issuer URL (enables SSO)
+  ATRIUM_OIDC_CLIENT_ID       OIDC client ID
+  ATRIUM_OIDC_CLIENT_SECRET   OIDC client secret
+  ATRIUM_OIDC_REDIRECT_URL    OIDC redirect URI (optional)
+  ATRIUM_OIDC_LABEL           SSO button label (default SSO)
+  ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE per-IP auth mutation limit (default 60)
+  ATRIUM_TRUST_PROXY          true to trust X-Forwarded-For for rate limiting
+  ATRIUM_BACKUP_DIR           automatic backup directory (default backups; empty disables)
+  ATRIUM_BACKUP_INTERVAL_HOURS backup interval in hours (default 24)
+  ATRIUM_BACKUP_RETENTION     automatic backups to keep (default 7)
+  ATRIUM_JOBS_POLL_SECONDS    background job poll interval (default 60; 0 disables)
 `, version.Version)
 }
 
@@ -206,6 +227,180 @@ func createAdmin(args []string) error {
 	}
 	fmt.Printf("admin ready: %s\n", *email)
 	return nil
+}
+
+func backupCommand(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: atrium backup <create|inspect|restore>")
+	}
+	switch args[0] {
+	case "create":
+		return backupCreate(args[1:])
+	case "inspect":
+		return backupInspect(args[1:])
+	case "restore":
+		return backupRestore(args[1:])
+	default:
+		return fmt.Errorf("unknown backup subcommand %q", args[0])
+	}
+}
+
+func backupCreate(args []string) error {
+	fs := flag.NewFlagSet("backup create", flag.ContinueOnError)
+	output := fs.String("output", "", "output archive path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, logger, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	cfg.JobsPollInterval = 0
+	application, err := app.New(context.Background(), cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = application.Close() }()
+	if *output == "" {
+		*output = "atrium-backup-" + time.Now().UTC().Format("20060102-150405") + ".atrium-backup"
+	}
+	file, err := os.OpenFile(*output, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("create backup file: %w", err)
+	}
+	manifest, backupErr := application.Backup(context.Background(), file)
+	closeErr := file.Close()
+	if backupErr != nil {
+		_ = os.Remove(*output)
+		return backupErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close backup file: %w", closeErr)
+	}
+	fmt.Printf("backup written: %s (%d tables, %d files)\n", *output, len(manifest.Tables), len(manifest.Files))
+	return nil
+}
+
+func backupInspect(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: atrium backup inspect FILE")
+	}
+	file, err := os.Open(args[0]) //nolint:gosec // path is supplied on the command line
+	if err != nil {
+		return fmt.Errorf("open backup: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat backup: %w", err)
+	}
+	manifest, err := platformbackup.Inspect(file, info.Size())
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+func backupRestore(args []string) error {
+	fs := flag.NewFlagSet("backup restore", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: atrium backup restore FILE")
+	}
+	archivePath := fs.Arg(0)
+	archive, err := os.Open(archivePath) //nolint:gosec // path is supplied on the command line
+	if err != nil {
+		return fmt.Errorf("open backup: %w", err)
+	}
+	defer func() { _ = archive.Close() }()
+	info, err := archive.Stat()
+	if err != nil {
+		return fmt.Errorf("stat backup: %w", err)
+	}
+	if _, err := platformbackup.Inspect(archive, info.Size()); err != nil {
+		return err
+	}
+	cfg, logger, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	cfg.JobsPollInterval = 0
+	application, err := app.New(context.Background(), cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = application.Close() }()
+
+	prePath := archivePath + ".pre-restore-" + time.Now().UTC().Format("20060102-150405") + ".atrium-backup"
+	preFile, err := os.OpenFile(prePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // path is derived from the operator-supplied archive path
+	if err != nil {
+		return fmt.Errorf("create pre-restore backup: %w", err)
+	}
+	preManifest, backupErr := application.Backup(context.Background(), preFile)
+	closeErr := preFile.Close()
+	if backupErr != nil {
+		_ = os.Remove(prePath)
+		return fmt.Errorf("pre-restore backup: %w", backupErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close pre-restore backup: %w", closeErr)
+	}
+	fmt.Printf("pre-restore backup written: %s (%d tables, %d files)\n", prePath, len(preManifest.Tables), len(preManifest.Files))
+	manifest, err := application.RestoreBackup(context.Background(), archive, info.Size())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("backup restored: %s (%d tables, %d files)\n", archivePath, len(manifest.Tables), len(manifest.Files))
+	return nil
+}
+
+func jobsCommand(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: atrium jobs <run-due|list>")
+	}
+	cfg, logger, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	cfg.JobsPollInterval = 0
+	application, err := app.New(context.Background(), cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = application.Close() }()
+	switch args[0] {
+	case "run-due":
+		processed, err := application.Jobs.RunDue(context.Background())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("jobs processed: %d\n", processed)
+		return nil
+	case "list":
+		schedules, err := application.Jobs.ListSchedules(context.Background())
+		if err != nil {
+			return err
+		}
+		runs, err := application.Jobs.ListRuns(context.Background(), 50)
+		if err != nil {
+			return err
+		}
+		out, err := json.MarshalIndent(map[string]any{"schedules": schedules, "runs": runs}, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(out))
+		return nil
+	default:
+		return fmt.Errorf("unknown jobs subcommand %q", args[0])
+	}
 }
 
 func pluginsCommand(args []string) error {

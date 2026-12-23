@@ -483,6 +483,43 @@ func TestMFALifecycle(t *testing.T) {
 	}
 }
 
+func TestCleanupExpired(t *testing.T) {
+	svc, _, db := newTestService(t)
+	ctx := context.Background()
+	now := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	if _, err := svc.Register(ctx, RegisterInput{Email: "clean@example.com", Password: "password123", DisplayName: "Clean"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RequestPasswordReset(ctx, "clean@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// A second challenge row verifies cleanup of MFA challenges.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO mfa_challenges (token_hash, user_id, expires_at, created_at)
+		 SELECT 'challenge-hash', id, ?, ? FROM users WHERE email = 'clean@example.com'`,
+		now.Add(5*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Hour)
+	counts, err := svc.CleanupExpired(ctx)
+	if err != nil {
+		t.Fatalf("CleanupExpired: %v", err)
+	}
+	if counts.Sessions != 1 || counts.PasswordResets != 1 || counts.MFAChallenges != 1 {
+		t.Fatalf("unexpected counts: %+v", counts)
+	}
+	var remaining int
+	for _, table := range []string{"sessions", "password_resets", "mfa_challenges"} {
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		if remaining != 0 {
+			t.Fatalf("table %s still has %d rows", table, remaining)
+		}
+	}
+}
+
 func TestLoginWithExternalIdentity(t *testing.T) {
 	svc, _, _ := newTestService(t)
 	ctx := context.Background()

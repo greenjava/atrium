@@ -10,6 +10,7 @@
 /data/
 /plugins/
 /plugin-data/
+/backups/
 
 # Coverage
 coverage.out

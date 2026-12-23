@@ -685,6 +685,36 @@ func (s *Service) UploadImageResource(ctx context.Context, p auth.Principal, cou
 	return resource, nil
 }
 
+// BackupFileKeys returns the storage keys of all image resources, including
+// derived thumbnail and resized variants.
+func (s *Service) BackupFileKeys(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT id, thumbnail_mime, resized_mime FROM resources
+		 WHERE type = ? AND mime_type <> '' ORDER BY id`), string(ResourceTypeImage))
+	if err != nil {
+		return nil, fmt.Errorf("courses: list backup image keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var id, thumbMime, resizedMime string
+		if err := rows.Scan(&id, &thumbMime, &resizedMime); err != nil {
+			return nil, fmt.Errorf("courses: scan backup image key: %w", err)
+		}
+		keys = append(keys, id)
+		if thumbMime != "" {
+			keys = append(keys, thumbKey(id))
+		}
+		if resizedMime != "" {
+			keys = append(keys, resizedKey(id))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("courses: iterate backup image keys: %w", err)
+	}
+	return keys, nil
+}
+
 // GetImage opens an image resource variant ("original", "large" or "thumb") for
 // a course reader.
 func (s *Service) GetImage(ctx context.Context, p auth.Principal, courseID, resourceID, size string) (Resource, io.ReadCloser, error) {

@@ -287,6 +287,31 @@ export interface PluginInfo {
   error?: string;
 }
 
+export interface JobSchedule {
+  id: string;
+  type: string;
+  interval_seconds: number;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobRun {
+  id: string;
+  job_type: string;
+  status: string;
+  started_at: string;
+  finished_at: string;
+  error?: string;
+}
+
+export interface JobsResponse {
+  schedules: JobSchedule[];
+  runs: JobRun[];
+}
+
 export interface Invitation {
   id: string;
   email: string;
@@ -726,6 +751,8 @@ export const api = {
   revokeInvitation: (id: string) => request<void>(`/admin/invitations/${id}`, { method: 'DELETE' }),
   listAuditEvents: (limit: number, offset: number) =>
     request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
+  listAdminJobs: () => request<JobsResponse>('/admin/jobs?limit=50'),
+  adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
   health: async (): Promise<{ status: string; version: string }> => {
     let response: Response;

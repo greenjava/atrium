@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	platformbackup "github.com/jwaechter/atrium/internal/platform/backup"
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/totp"
@@ -223,26 +224,30 @@ func newTestServerWithConfig(t *testing.T, mailClient mailer.Mailer, mutate func
 		}
 	}
 	cfg := config.Config{
-		Addr:          ":0",
-		DBDriver:      "sqlite",
-		DBDSN:         filepath.Join(t.TempDir(), "atrium.db"),
-		BcryptCost:    4,
-		SessionTTL:    time.Hour,
-		CookieSecure:  false,
-		LogLevel:      slog.LevelError,
-		PluginsDir:    pluginsDir,
-		PluginDataDir: filepath.Join(t.TempDir(), "plugin-data"),
-		PluginTimeout: 3 * time.Second,
-		FilesDir:      filepath.Join(t.TempDir(), "files"),
-		FilesDriver:   "local",
-		S3Region:      "us-east-1",
-		ImageMaxDim:   1600,
-		ImageThumbDim: 320,
-		SMTPPort:      587,
-		SMTPFrom:      "no-reply@example.test",
-		PublicURL:     "http://localhost:8080",
-		OIDCLabel:     "SSO",
-		AuthRateLimit: 60,
+		Addr:             ":0",
+		DBDriver:         "sqlite",
+		DBDSN:            filepath.Join(t.TempDir(), "atrium.db"),
+		BcryptCost:       4,
+		SessionTTL:       time.Hour,
+		CookieSecure:     false,
+		LogLevel:         slog.LevelError,
+		PluginsDir:       pluginsDir,
+		PluginDataDir:    filepath.Join(t.TempDir(), "plugin-data"),
+		PluginTimeout:    3 * time.Second,
+		FilesDir:         filepath.Join(t.TempDir(), "files"),
+		FilesDriver:      "local",
+		S3Region:         "us-east-1",
+		ImageMaxDim:      1600,
+		ImageThumbDim:    320,
+		SMTPPort:         587,
+		SMTPFrom:         "no-reply@example.test",
+		PublicURL:        "http://localhost:8080",
+		OIDCLabel:        "SSO",
+		AuthRateLimit:    60,
+		BackupDir:        "",
+		BackupInterval:   24 * time.Hour,
+		BackupRetention:  7,
+		JobsPollInterval: 0,
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -331,7 +336,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -1896,6 +1901,204 @@ func TestAuthRateLimitFlow(t *testing.T) {
 	// Session lookups and non-auth routes are exempt from the limiter.
 	expectStatus(t, alice.get("/api/v1/auth/me"), http.StatusOK)
 	expectStatus(t, alice.get("/api/v1/courses"), http.StatusOK)
+}
+
+func TestBackupRestoreAndJobsFlow(t *testing.T) {
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	server, application := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.BackupDir = backupDir
+		cfg.BackupInterval = time.Hour
+		cfg.BackupRetention = 2
+	})
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Backup Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	sections, _ := course.data["sections"].([]any)
+	sectionID, _ := sections[0].(map[string]any)["id"].(string)
+	img := image.NewRGBA(image.Rect(0, 0, 400, 400))
+	img.Set(0, 0, color.RGBA{B: 255, A: 255})
+	var imageBuf bytes.Buffer
+	if err := png.Encode(&imageBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	imageBytes := imageBuf.Bytes()
+	image := alice.upload("/api/v1/courses/"+courseID+"/resources/image", sectionID, "Diagram", "diagram.png", imageBytes)
+	expectStatus(t, image, http.StatusCreated)
+	imageID, _ := image.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Lab", "max_score": 20})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	fileBytes := []byte("%PDF-1.4 backup test")
+	uploaded := bob.uploadFile("/api/v1/assignments/"+assignmentID+"/submission/files", "report.pdf", fileBytes)
+	expectStatus(t, uploaded, http.StatusCreated)
+	fileID, _ := uploaded.data["id"].(string)
+
+	// Jobs administration and schedule listing are owner-only.
+	expectStatus(t, bob.get("/api/v1/admin/jobs"), http.StatusForbidden)
+	expectStatus(t, bob.get("/api/v1/admin/backup"), http.StatusForbidden)
+	anon := newTestClient(t, server.URL)
+	expectStatus(t, anon.get("/api/v1/admin/backup"), http.StatusUnauthorized)
+	jobsResp := alice.get("/api/v1/admin/jobs")
+	expectStatus(t, jobsResp, http.StatusOK)
+	schedules, _ := jobsResp.data["schedules"].([]any)
+	seenSchedule := map[string]bool{}
+	for _, item := range schedules {
+		if s, ok := item.(map[string]any); ok {
+			if jobType, _ := s["type"].(string); jobType != "" {
+				seenSchedule[jobType] = true
+			}
+		}
+	}
+	for _, want := range []string{"cleanup.identity", "cleanup.invitations", "cleanup.jobs", "backup.auto"} {
+		if !seenSchedule[want] {
+			t.Errorf("missing schedule %q: %s", want, jobsResp.raw)
+		}
+	}
+
+	// Download a backup through the owner endpoint.
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/admin/backup", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download, err := alice.client.Do(req)
+	if err != nil {
+		t.Fatalf("download backup: %v", err)
+	}
+	raw, err := io.ReadAll(download.Body)
+	_ = download.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if download.StatusCode != http.StatusOK || download.Header.Get("Content-Type") != "application/zip" ||
+		!strings.Contains(download.Header.Get("Content-Disposition"), "atrium-backup-") {
+		t.Fatalf("unexpected backup response: status=%d headers=%v", download.StatusCode, download.Header)
+	}
+	manifest, err := platformbackup.Inspect(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("inspect backup: %v", err)
+	}
+	if len(manifest.Files) != 3 { // original image + thumbnail + submission file
+		t.Fatalf("expected 3 files in backup, got %d: %+v", len(manifest.Files), manifest.Files)
+	}
+	seenFileKeys := map[string]bool{}
+	for _, file := range manifest.Files {
+		seenFileKeys[file.Key] = true
+	}
+	if !seenFileKeys[imageID] || !seenFileKeys[imageID+"-thumb"] || !seenFileKeys[fileID] {
+		t.Fatalf("expected image and submission keys in backup: %+v", manifest.Files)
+	}
+	auditBefore := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, auditBefore, http.StatusOK)
+	if !strings.Contains(string(auditBefore.raw), `"backup.created"`) {
+		t.Fatalf("missing backup.created audit event: %s", auditBefore.raw)
+	}
+
+	// Delete the course, then restore the backup.
+	expectStatus(t, alice.delete("/api/v1/courses/"+courseID), http.StatusNoContent)
+	expectStatus(t, alice.get("/api/v1/courses/"+courseID), http.StatusNotFound)
+	if _, err := application.RestoreBackup(context.Background(), bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatalf("RestoreBackup: %v", err)
+	}
+	restored := alice.get("/api/v1/courses/" + courseID)
+	expectStatus(t, restored, http.StatusOK)
+	imageResp := bob.get("/api/v1/courses/" + courseID + "/resources/" + imageID + "/image")
+	expectStatus(t, imageResp, http.StatusOK)
+	if !bytes.Equal(imageResp.raw, imageBytes) {
+		t.Fatal("image bytes were not restored")
+	}
+	fileResp := bob.get("/api/v1/assignments/" + assignmentID + "/submission/files/" + fileID)
+	expectStatus(t, fileResp, http.StatusOK)
+	if !bytes.Equal(fileResp.raw, fileBytes) {
+		t.Fatal("submission file bytes were not restored")
+	}
+	auditAfter := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, auditAfter, http.StatusOK)
+	if !strings.Contains(string(auditAfter.raw), `"backup.restored"`) {
+		t.Fatalf("missing backup.restored audit event: %s", auditAfter.raw)
+	}
+
+	// The scheduled automatic backup writes a valid archive.
+	if _, err := application.Jobs.Enqueue(context.Background(), "backup.auto", nil, time.Time{}); err != nil {
+		t.Fatalf("enqueue auto backup: %v", err)
+	}
+	processed, err := application.Jobs.RunDue(context.Background())
+	if err != nil || processed != 1 {
+		t.Fatalf("run auto backup: processed=%d err=%v", processed, err)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatalf("read backup dir: %v", err)
+	}
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "atrium-backup-") ||
+		!strings.HasSuffix(entries[0].Name(), ".atrium-backup") {
+		t.Fatalf("unexpected backup dir: %+v", entries)
+	}
+	autoFile, err := os.Open(filepath.Join(backupDir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = autoFile.Close() }()
+	info, err := autoFile.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := platformbackup.Inspect(autoFile, info.Size()); err != nil {
+		t.Fatalf("inspect auto backup: %v", err)
+	}
+	runs := alice.get("/api/v1/admin/jobs")
+	expectStatus(t, runs, http.StatusOK)
+	if !strings.Contains(string(runs.raw), `"backup.auto"`) {
+		t.Fatalf("auto backup run missing from jobs response: %s", runs.raw)
+	}
+}
+
+func TestPruneBackups(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"atrium-backup-20000101-000000.atrium-backup",
+		"atrium-backup-20000102-000000.atrium-backup",
+		"atrium-backup-20000103-000000.atrium-backup",
+		"other.txt",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pruneBackups(dir, 2); err != nil {
+		t.Fatalf("pruneBackups: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if len(names) != 3 || names[0] != "atrium-backup-20000102-000000.atrium-backup" ||
+		names[1] != "atrium-backup-20000103-000000.atrium-backup" || names[2] != "other.txt" {
+		t.Fatalf("unexpected remaining files: %v", names)
+	}
+	if err := pruneBackups(dir, 0); err == nil {
+		t.Fatal("expected invalid retention error")
+	}
 }
 
 func ptr(s string) *string { return &s }

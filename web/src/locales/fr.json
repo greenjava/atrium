@@ -333,7 +333,17 @@
     "editMembers": "Modifier les membres",
     "saveMembers": "Enregistrer les membres",
     "deleteCohortConfirm": "Supprimer cette cohorte ?",
-    "delete": "Supprimer"
+    "delete": "Supprimer",
+    "backup": "Sauvegarde",
+    "backupHint": "Téléchargez une archive complète de la base de données et des fichiers stockés. Restaurez-la en ligne de commande, serveur arrêté.",
+    "backupDownload": "Télécharger la sauvegarde",
+    "jobs": "Tâches planifiées",
+    "jobType": "Tâche",
+    "jobInterval": "Intervalle",
+    "jobNextRun": "Prochaine exécution",
+    "jobLastRun": "Dernière exécution",
+    "jobRuns": "Exécutions récentes",
+    "jobRunsEmpty": "Aucune exécution pour le moment."
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",

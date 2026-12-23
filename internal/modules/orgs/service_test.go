@@ -224,7 +224,6 @@ func TestInvitationsLifecycle(t *testing.T) {
 		t.Fatalf("accepted_at not recorded: %+v", list)
 	}
 
-	// Expired invitation.
 	expired, token2, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", "eve@example.com", authz.RoleStudent)
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +234,14 @@ func TestInvitationsLifecycle(t *testing.T) {
 	}
 	if _, _, err := svc.AcceptInvitation(ctx, token2, "u4", "eve@example.com"); !errors.Is(err, accounts.ErrInvalidInvitation) {
 		t.Fatalf("expired invitation should fail, got %v", err)
+	}
+	removed, err := svc.CleanupExpiredInvitations(ctx)
+	if err != nil || removed != 1 {
+		t.Fatalf("CleanupExpiredInvitations: removed=%d err=%v", removed, err)
+	}
+	list, _ = svc.ListInvitations(ctx, DefaultOrgID)
+	if len(list) != 1 || list[0].ID != inv.ID {
+		t.Fatalf("expired invitation should be deleted: %+v", list)
 	}
 
 	pending, _, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", "pending@example.com", authz.RoleStudent)

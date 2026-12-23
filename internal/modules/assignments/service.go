@@ -418,6 +418,27 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, assignmentID str
 	return nil
 }
 
+// BackupFileKeys returns the storage keys of all assignment submission files.
+func (s *Service) BackupFileKeys(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(`SELECT id FROM assignment_files ORDER BY id`))
+	if err != nil {
+		return nil, fmt.Errorf("assignments: list backup file keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("assignments: scan backup file key: %w", err)
+		}
+		keys = append(keys, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assignments: iterate backup file keys: %w", err)
+	}
+	return keys, nil
+}
+
 // CleanupCourseFiles removes stored files for all assignments of a course.
 func (s *Service) CleanupCourseFiles(ctx context.Context, courseID string) error {
 	if s.files == nil {

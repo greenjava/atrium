@@ -12,17 +12,20 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/announcements"
 	"github.com/jwaechter/atrium/internal/modules/assignments"
 	"github.com/jwaechter/atrium/internal/modules/audit"
+	backupmod "github.com/jwaechter/atrium/internal/modules/backup"
 	"github.com/jwaechter/atrium/internal/modules/calendar"
 	"github.com/jwaechter/atrium/internal/modules/courses"
 	"github.com/jwaechter/atrium/internal/modules/forums"
 	"github.com/jwaechter/atrium/internal/modules/gradebook"
 	"github.com/jwaechter/atrium/internal/modules/groups"
 	"github.com/jwaechter/atrium/internal/modules/identity"
+	"github.com/jwaechter/atrium/internal/modules/jobs"
 	"github.com/jwaechter/atrium/internal/modules/orgs"
 	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
 	"github.com/jwaechter/atrium/internal/modules/quizzes"
 	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/backup"
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
@@ -37,16 +40,20 @@ import (
 
 // App holds the wired application.
 type App struct {
-	Handler       http.Handler
-	DB            *database.DB
-	Registry      *module.Registry
-	cfg           config.Config
-	logger        *slog.Logger
-	identitySvc   *identity.Service
-	orgsSvc       *orgs.Service
-	coursesSvc    *courses.Service
-	auditSvc      *audit.Service
-	pluginRuntime *plugin.Runtime
+	Handler        http.Handler
+	DB             *database.DB
+	Registry       *module.Registry
+	Jobs           *jobs.Service
+	cfg            config.Config
+	logger         *slog.Logger
+	identitySvc    *identity.Service
+	orgsSvc        *orgs.Service
+	coursesSvc     *courses.Service
+	assignmentsSvc *assignments.Service
+	auditSvc       *audit.Service
+	pluginRuntime  *plugin.Runtime
+	fileStore      backup.Store
+	stopJobs       func()
 }
 
 // New opens the database, applies migrations and builds the HTTP handler.
@@ -94,6 +101,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		groups.Manifest(),
 		forums.Manifest(),
 		calendar.Manifest(),
+		jobs.Manifest(),
+		backupmod.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -118,6 +127,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, groups.Migrations()...)
 	migrations = append(migrations, forums.Migrations()...)
 	migrations = append(migrations, calendar.Migrations()...)
+	migrations = append(migrations, jobs.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -196,15 +206,27 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	)
 
 	a := &App{
-		DB:            db,
-		Registry:      registry,
-		cfg:           cfg,
-		logger:        logger,
-		identitySvc:   identitySvc,
-		orgsSvc:       orgsSvc,
-		coursesSvc:    coursesSvc,
-		auditSvc:      auditSvc,
-		pluginRuntime: pluginRuntime,
+		DB:             db,
+		Registry:       registry,
+		cfg:            cfg,
+		logger:         logger,
+		identitySvc:    identitySvc,
+		orgsSvc:        orgsSvc,
+		coursesSvc:     coursesSvc,
+		assignmentsSvc: assignmentsSvc,
+		auditSvc:       auditSvc,
+		pluginRuntime:  pluginRuntime,
+		fileStore:      fileStore,
+	}
+	cleanup := func() {
+		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+		_ = db.Close()
+	}
+	jobsSvc := jobs.NewService(db, logger)
+	a.Jobs = jobsSvc
+	if err := a.configureJobs(ctx, jobsSvc); err != nil {
+		cleanup()
+		return nil, err
 	}
 
 	identityHandler := identity.NewHandler(identitySvc, cfg.SessionTTL, cfg.CookieSecure)
@@ -219,6 +241,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	groupsHandler := groups.NewHandler(groupsSvc)
 	forumsHandler := forums.NewHandler(forumsSvc)
 	calendarHandler := calendar.NewHandler(calendarSvc)
+	jobsHandler := jobs.NewHandler(jobsSvc)
+	backupHandler := backupmod.NewHandler(a)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -244,6 +268,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	groupsHandler.RegisterRoutes(mux, a.requireAuth)
 	forumsHandler.RegisterRoutes(mux, a.requireAuth)
 	calendarHandler.RegisterRoutes(mux, a.requireAuth)
+	jobsHandler.RegisterRoutes(mux, a.requireAuth)
+	backupHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})
@@ -257,11 +283,17 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	)
 	limiter := httpapi.NewRateLimiter(cfg.AuthRateLimit, time.Minute)
 	a.Handler = httpapi.RateLimitMiddleware(limiter, cfg.TrustProxy, a.Handler)
+	a.stopJobs = jobsSvc.Start(ctx, cfg.JobsPollInterval)
 	return a, nil
 }
 
-// Close releases plugins and database resources held by the app.
+// Close releases plugins, background workers and database resources held by
+// the app.
 func (a *App) Close() error {
+	if a.stopJobs != nil {
+		a.stopJobs()
+		a.stopJobs = nil
+	}
 	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	pluginErr := a.pluginRuntime.Close(closeCtx)

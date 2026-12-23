@@ -495,6 +495,43 @@ func (s *Service) LoginWithExternalIdentity(ctx context.Context, provider, subje
 	return session, nil
 }
 
+// CleanupCounts reports how many expired records were removed.
+type CleanupCounts struct {
+	Sessions       int64 `json:"sessions"`
+	PasswordResets int64 `json:"password_resets"`
+	MFAChallenges  int64 `json:"mfa_challenges"`
+}
+
+// CleanupExpired removes expired sessions, password reset tokens and MFA
+// challenges.
+func (s *Service) CleanupExpired(ctx context.Context) (CleanupCounts, error) {
+	cutoff := s.now().UTC().Truncate(time.Second).Format(time.RFC3339)
+	var counts CleanupCounts
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		steps := []struct {
+			query string
+			dst   *int64
+		}{
+			{`DELETE FROM sessions WHERE expires_at < ?`, &counts.Sessions},
+			{`DELETE FROM password_resets WHERE expires_at < ?`, &counts.PasswordResets},
+			{`DELETE FROM mfa_challenges WHERE expires_at < ?`, &counts.MFAChallenges},
+		}
+		for _, step := range steps {
+			res, err := tx.ExecContext(ctx, s.db.Rebind(step.query), cutoff)
+			if err != nil {
+				return fmt.Errorf("identity: cleanup expired records: %w", err)
+			}
+			n, _ := res.RowsAffected()
+			*step.dst = n
+		}
+		return nil
+	})
+	if err != nil {
+		return CleanupCounts{}, err
+	}
+	return counts, nil
+}
+
 // Authenticate resolves a raw session token.
 func (s *Service) Authenticate(ctx context.Context, token string) (Session, error) {
 	if token == "" {

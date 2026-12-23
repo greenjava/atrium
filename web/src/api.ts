@@ -634,16 +634,34 @@ export interface CourseReport {
   quizzes: ReportQuiz[];
 }
 
+export interface ScormItem {
+  id: string;
+  title: string;
+  launch_path?: string;
+  items?: ScormItem[];
+}
+
 export interface ScormPackage {
   id: string;
   course_id: string;
   title: string;
   version: string;
   launch_path: string;
+  items?: ScormItem[];
   file_size: number;
   created_by: string;
   created_at: string;
   can_manage: boolean;
+}
+
+export interface ScormItemAttemptSummary {
+  item_id: string;
+  status: string;
+  score: number;
+  max_score: number;
+  lesson_location?: string;
+  session_time_seconds: number;
+  updated_at: string;
 }
 
 export interface ScormAttempt {
@@ -653,6 +671,31 @@ export interface ScormAttempt {
   score: number;
   max_score: number;
   updated_at: string;
+  items?: ScormItemAttemptSummary[];
+}
+
+export interface ScormItemAttempt {
+  package_id: string;
+  item_id: string;
+  user_id: string;
+  status: string;
+  score: number;
+  max_score: number;
+  lesson_location?: string;
+  suspend_data?: string;
+  session_time_seconds: number;
+  cmi_data?: Record<string, string>;
+  updated_at: string;
+}
+
+export interface ScormItemAttemptInput {
+  status: string;
+  score: number;
+  max_score: number;
+  lesson_location: string;
+  suspend_data: string;
+  session_time_seconds: number;
+  cmi_data: Record<string, string>;
 }
 
 export interface LtiTool {
@@ -1212,10 +1255,18 @@ export const api = {
     return payload as ScormPackage;
   },
   deleteScorm: (id: string) => request<void>(`/scorm/${id}`, { method: 'DELETE' }),
-  scormLaunchUrl: (id: string) => `/api/v1/scorm/${id}/launch`,
+  scormLaunchUrl: (id: string, itemId?: string) =>
+    `/api/v1/scorm/${id}/launch${itemId ? `?item=${encodeURIComponent(itemId)}` : ''}`,
   getScormAttempt: (id: string) => request<ScormAttempt>(`/scorm/${id}/attempt`),
   saveScormAttempt: (id: string, input: { status: string; score: number; max_score: number }) =>
     request<ScormAttempt>(`/scorm/${id}/attempt`, { method: 'POST', body: input }),
+  getScormItemAttempt: (id: string, itemId: string) =>
+    request<ScormItemAttempt>(`/scorm/${id}/items/${encodeURIComponent(itemId)}/attempt`),
+  saveScormItemAttempt: (id: string, itemId: string, input: ScormItemAttemptInput) =>
+    request<ScormItemAttempt>(`/scorm/${id}/items/${encodeURIComponent(itemId)}/attempt`, {
+      method: 'POST',
+      body: input,
+    }),
   listLtiTools: () => request<{ tools: LtiTool[] }>('/admin/lti-tools'),
   createLtiTool: (input: LtiToolInput) =>
     request<LtiTool>('/admin/lti-tools', { method: 'POST', body: input }),

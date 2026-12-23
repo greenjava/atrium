@@ -2409,17 +2409,21 @@ func TestReportingSCORMAndLTIFlow(t *testing.T) {
 	var pkg struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
 	}
 	if err := json.Unmarshal(uploadRaw, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	if pkg.Title != "SCORM Demo" {
+	if pkg.Title != "SCORM Demo" || len(pkg.Items) != 1 || pkg.Items[0].ID != "i1" {
 		t.Fatalf("unexpected SCORM package: %s", uploadRaw)
 	}
 	launch := bob.get("/api/v1/scorm/" + pkg.ID + "/launch")
 	expectStatus(t, launch, http.StatusOK)
 	if !strings.Contains(string(launch.raw), "/api/v1/scorm/runtime.js") ||
-		!strings.Contains(string(launch.raw), "<iframe") {
+		!strings.Contains(string(launch.raw), "<iframe") ||
+		!strings.Contains(string(launch.raw), `data-item="i1"`) {
 		t.Fatalf("unexpected launch HTML: %s", launch.raw)
 	}
 	content := bob.get("/api/v1/scorm/" + pkg.ID + "/content/index.html")
@@ -2427,15 +2431,38 @@ func TestReportingSCORMAndLTIFlow(t *testing.T) {
 	if !strings.Contains(string(content.raw), "Hello SCORM") {
 		t.Fatalf("unexpected SCORM content: %s", content.raw)
 	}
+	itemAttempt := bob.post("/api/v1/scorm/"+pkg.ID+"/items/i1/attempt", map[string]any{
+		"status": "passed", "score": 9, "max_score": 10,
+		"lesson_location": "page-2", "suspend_data": "resume-token",
+		"session_time_seconds": 42,
+		"cmi_data":             map[string]any{"cmi.interactions.0.id": "q1"},
+	})
+	expectStatus(t, itemAttempt, http.StatusOK)
+	gotItemAttempt := bob.get("/api/v1/scorm/" + pkg.ID + "/items/i1/attempt")
+	expectStatus(t, gotItemAttempt, http.StatusOK)
+	if gotItemAttempt.data["lesson_location"] != "page-2" ||
+		gotItemAttempt.data["session_time_seconds"] != float64(42) {
+		t.Fatalf("unexpected SCORM item attempt: %s", gotItemAttempt.raw)
+	}
+	launchResume := bob.get("/api/v1/scorm/" + pkg.ID + "/launch?item=i1")
+	expectStatus(t, launchResume, http.StatusOK)
+	if !strings.Contains(string(launchResume.raw), "resume-token") ||
+		!strings.Contains(string(launchResume.raw), "page-2") {
+		t.Fatalf("launch HTML missing resume data: %s", launchResume.raw)
+	}
+	expectStatus(t, bob.post("/api/v1/scorm/"+pkg.ID+"/items/missing/attempt", map[string]any{
+		"status": "incomplete",
+	}), http.StatusNotFound)
+	gotAttempt := bob.get("/api/v1/scorm/" + pkg.ID + "/attempt")
+	expectStatus(t, gotAttempt, http.StatusOK)
+	items, _ := gotAttempt.data["items"].([]any)
+	if gotAttempt.data["status"] != "passed" || len(items) != 1 {
+		t.Fatalf("unexpected SCORM attempt after item update: %s", gotAttempt.raw)
+	}
 	scormAttempt := bob.post("/api/v1/scorm/"+pkg.ID+"/attempt", map[string]any{
 		"status": "passed", "score": 9, "max_score": 10,
 	})
 	expectStatus(t, scormAttempt, http.StatusOK)
-	gotAttempt := bob.get("/api/v1/scorm/" + pkg.ID + "/attempt")
-	expectStatus(t, gotAttempt, http.StatusOK)
-	if gotAttempt.data["status"] != "passed" {
-		t.Fatalf("unexpected SCORM attempt: %s", gotAttempt.raw)
-	}
 	expectStatus(t, bob.delete("/api/v1/scorm/"+pkg.ID), http.StatusForbidden)
 	expectStatus(t, alice.delete("/api/v1/scorm/"+pkg.ID), http.StatusNoContent)
 

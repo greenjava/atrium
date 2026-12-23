@@ -5,10 +5,86 @@ import {
   api,
   type CourseDetail,
   type ScormAttempt,
+  type ScormItem,
   type ScormPackage,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
+
+function firstLaunchableItem(items: ScormItem[] | undefined): ScormItem | null {
+  for (const item of items ?? []) {
+    if (item.launch_path) return item;
+    const nested = firstLaunchableItem(item.items);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function countLaunchableItems(items: ScormItem[] | undefined): number {
+  let total = 0;
+  for (const item of items ?? []) {
+    if (item.launch_path) total += 1;
+    total += countLaunchableItems(item.items);
+  }
+  return total;
+}
+
+interface ScormTocProps {
+  items: ScormItem[];
+  activeItemId: string | null;
+  attempt: ScormAttempt | null;
+  onSelect: (itemId: string) => void;
+  depth?: number;
+}
+
+function ScormToc({ items, activeItemId, attempt, onSelect, depth = 0 }: ScormTocProps) {
+  const { t } = useI18n();
+  return (
+    <ul className="scorm-toc">
+      {items.map((item) => {
+        const summary = attempt?.items?.find((entry) => entry.item_id === item.id);
+        return (
+          <li key={item.id}>
+            <div className="scorm-toc-row" style={{ paddingLeft: `${depth * 1.25}rem` }}>
+              {item.launch_path ? (
+                <button
+                  type="button"
+                  className={`btn btn-small ${item.id === activeItemId ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => onSelect(item.id)}
+                >
+                  {item.title}
+                </button>
+              ) : (
+                <strong>{item.title}</strong>
+              )}
+              {item.launch_path && (
+                <span className="metadata">
+                  {summary
+                    ? `${summary.status}${
+                        summary.max_score > 0 ? ` · ${summary.score}/${summary.max_score}` : ''
+                      }`
+                    : t('scorm.notAttempted')}
+                  {summary?.lesson_location
+                    ? ` · ${t('scorm.resumeAt', { location: summary.lesson_location })}`
+                    : ''}
+                </span>
+              )}
+            </div>
+            {item.items && item.items.length > 0 && (
+              <ScormToc
+                items={item.items}
+                activeItemId={activeItemId}
+                attempt={attempt}
+                onSelect={onSelect}
+                depth={depth + 1}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export function ScormPage() {
   const { t } = useI18n();
@@ -18,6 +94,7 @@ export function ScormPage() {
   const [title, setTitle] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [active, setActive] = useState<ScormPackage | null>(null);
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<ScormAttempt | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -60,11 +137,25 @@ export function ScormPage() {
 
   const openPackage = async (pkg: ScormPackage) => {
     setActive(pkg);
+    setActiveItemId(firstLaunchableItem(pkg.items)?.id ?? null);
     setAttempt(null);
     try {
       setAttempt(await api.getScormAttempt(pkg.id));
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
+    }
+  };
+
+  const refreshAttempt = async () => {
+    if (!active) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAttempt(await api.getScormAttempt(active.id));
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -213,6 +304,14 @@ export function ScormPage() {
                 type="button"
                 className="btn btn-small btn-ghost"
                 disabled={busy}
+                onClick={() => void refreshAttempt()}
+              >
+                {t('scorm.refreshProgress')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-small btn-ghost"
+                disabled={busy}
                 onClick={() => void markCompleted()}
               >
                 {t('scorm.markCompleted')}
@@ -222,6 +321,7 @@ export function ScormPage() {
                 className="btn btn-small btn-ghost"
                 onClick={() => {
                   setActive(null);
+                  setActiveItemId(null);
                   setAttempt(null);
                 }}
               >
@@ -229,10 +329,21 @@ export function ScormPage() {
               </button>
             </div>
           </div>
+          {active.items && countLaunchableItems(active.items) > 1 && (
+            <div className="stack">
+              <h3>{t('scorm.contents')}</h3>
+              <ScormToc
+                items={active.items}
+                activeItemId={activeItemId}
+                attempt={attempt}
+                onSelect={setActiveItemId}
+              />
+            </div>
+          )}
           <iframe
             className="scorm-frame"
             title={active.title}
-            src={api.scormLaunchUrl(active.id)}
+            src={api.scormLaunchUrl(active.id, activeItemId ?? undefined)}
           />
         </section>
       )}

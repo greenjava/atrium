@@ -1596,6 +1596,13 @@ paths:
       summary: Launch SCORM wrapper page with runtime API
       security:
         - cookieAuth: []
+      parameters:
+        - name: item
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Table-of-contents item id (defaults to first launchable item)
       responses:
         '200':
           description: HTML launch page
@@ -1687,6 +1694,77 @@ paths:
         '400':
           $ref: '#/components/responses/Error'
         '403':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}/items/{itemId}/attempt:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get own SCORM item runtime state including CMI data
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Item attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormItemAttempt'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Persist own SCORM item runtime state and roll up package attempt
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, score, max_score]
+              properties:
+                status:
+                  type: string
+                  enum: [incomplete, completed, passed, failed]
+                score:
+                  type: integer
+                max_score:
+                  type: integer
+                lesson_location:
+                  type: string
+                suspend_data:
+                  type: string
+                session_time_seconds:
+                  type: integer
+                cmi_data:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        '200':
+          description: Updated item attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormItemAttempt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /scorm/{packageId}/attempts:
     parameters:
@@ -5442,6 +5520,66 @@ components:
           type: string
         can_manage:
           type: boolean
+    ScormPackageItem:
+      type: object
+      required: [id, title]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        launch_path:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScormPackageItem'
+    ScormItemAttemptSummary:
+      type: object
+      required: [item_id, status, score, max_score, session_time_seconds, updated_at]
+      properties:
+        item_id:
+          type: string
+        status:
+          type: string
+        score:
+          type: integer
+        max_score:
+          type: integer
+        lesson_location:
+          type: string
+        session_time_seconds:
+          type: integer
+        updated_at:
+          type: string
+    ScormItemAttempt:
+      type: object
+      required: [package_id, item_id, user_id, status, score, max_score, session_time_seconds, updated_at]
+      properties:
+        package_id:
+          type: string
+        item_id:
+          type: string
+        user_id:
+          type: string
+        status:
+          type: string
+        score:
+          type: integer
+        max_score:
+          type: integer
+        lesson_location:
+          type: string
+        suspend_data:
+          type: string
+        session_time_seconds:
+          type: integer
+        cmi_data:
+          type: object
+          additionalProperties:
+            type: string
+        updated_at:
+          type: string
     ScormPackage:
       type: object
       required: [id, course_id, title, version, launch_path, file_size, created_by, created_at, can_manage]
@@ -5456,6 +5594,10 @@ components:
           type: string
         launch_path:
           type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScormPackageItem'
         file_size:
           type: integer
         created_by:
@@ -5480,6 +5622,10 @@ components:
           type: integer
         updated_at:
           type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScormItemAttemptSummary'
     LtiDeepLink:
       type: object
       required: [id, tool_id, course_id, title, url, created_by, created_at]

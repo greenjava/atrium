@@ -990,3 +990,19 @@ a:focus-visible {
   cursor: pointer;
   font-weight: 600;
 }
+
+.scorm-toc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.scorm-toc-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

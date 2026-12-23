@@ -19,7 +19,7 @@ The first milestone implements the core platform:
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
 - question bank with multiple-choice and short-answer questions, optional question images, partial credit, pass scores, review modes and auto-graded attempts;
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
-- SCORM package import, authenticated content serving and a lightweight SCORM 1.2/2004 runtime API with attempt tracking;
+- SCORM package import, multi-SCO table-of-contents navigation, authenticated content serving and a SCORM 1.2/2004 runtime API with per-item CMI persistence, resume and attempt roll-up;
 - LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint, launch UI, Deep Linking content selection, NRPS membership sync and AGS assignment line items/score passback;
 - in-app notifications with unread badge, email delivery preferences, course activity
   notifications and hourly due-date reminders with deduplication;
@@ -381,7 +381,7 @@ internal/modules
   calendar            course events and assignment/quiz deadlines
   reports             course reports and CSV exports
   files               general course file uploads and downloads
-  scorm               SCORM package import, serving and tracking
+  scorm               SCORM package import, multi-SCO navigation, runtime CMI and tracking
   lti                 LTI 1.3 tool registrations and launches
   notifications       in-app notifications, email preferences and reminders
   completion          course completion criteria and student progress
@@ -497,15 +497,20 @@ risk; they do not replace code review for security and business logic.
   per question (PNG/JPEG/GIF/WebP up to 5 MiB). Question editing in the UI is
   limited to create/delete while PUT update exists in API; timed attempts and
   multiple/general file attachments per question are not implemented yet.
-- SCORM support covers package import, content serving and a lightweight
-  SCORM 1.2/2004 `API`/`API_1484_11` bridge posting completion/score state; it
-  does not implement sequencing/navigation or full RTE data models. LTI 1.3
-  supports resource-link launches signed by the platform JWKS, Deep Linking
-  content selection (`ltiResourceLink` items), NRPS context memberships and
-  AGS assignment line items/score passback for assignments via OAuth2
-  client-assertion tokens (tool JWKS URL required). Dynamic registration,
-  quiz/gradebook AGS line items and AGS result containers are not implemented
-  yet.
+- SCORM support covers package import, multi-SCO table-of-contents
+  navigation (nested items, item selection via `?item=`) and a SCORM
+  1.2/2004 `API`/`API_1484_11` bridge persisting per-item status, score,
+  lesson location, suspend data, session time and bounded CMI key/value data
+  (max 200 keys, 64 KiB per value, 128 KiB total) with resume on relaunch and
+  simple package roll-up. It does not implement full IMS Simple Sequencing
+  rules (prerequisites, objectives, rollup rules), `adl.nav.request`
+  sequencing controls, accumulated total time or complete RTE data models.
+  LTI 1.3 supports resource-link launches signed by the platform JWKS, Deep
+  Linking content selection (`ltiResourceLink` items), NRPS context
+  memberships and AGS assignment line items/score passback for assignments
+  via OAuth2 client-assertion tokens (tool JWKS URL required). Dynamic
+  registration, quiz/gradebook AGS line items and AGS result containers are
+  not implemented yet.
 - Image resources support PNG, JPEG, GIF and WebP up to 5 MiB, stored locally
   or in S3-compatible storage. Derived variants are JPEG or PNG only; there is
   no CDN/public signed URL mode, crop/format conversion API or animated
@@ -525,7 +530,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: richer SCORM sequencing or WASM UI widgets.
+Near term: WASM UI widgets or richer plugin capabilities.
 
 Later: out-of-process plugins, PostgreSQL hardening, multi-tenant support,
 search, mobile PWA.

@@ -473,7 +473,8 @@
     "lti_deep_link_not_found": "LTI content item not found.",
     "lti_deep_link_invalid": "Invalid or expired LTI content selection.",
     "plugin_invalid": "Plugin is invalid and cannot be configured.",
-    "plugin_not_found": "Plugin not found."
+    "plugin_not_found": "Plugin not found.",
+    "scorm_item_not_found": "SCORM item not found."
   },
   "reports": {
     "open": "Reports",
@@ -508,7 +509,11 @@
     "status": "Status",
     "score": "Score: {score}/{max}",
     "markCompleted": "Mark completed",
-    "deleteConfirm": "Delete this SCORM package?"
+    "deleteConfirm": "Delete this SCORM package?",
+    "contents": "Contents",
+    "notAttempted": "Not attempted",
+    "resumeAt": "Resume at {location}",
+    "refreshProgress": "Refresh progress"
   },
   "lti": {
     "open": "LTI tools",

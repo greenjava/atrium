@@ -315,6 +315,30 @@ export interface ManualGrade {
   updated_by: string;
 }
 
+export interface Cohort {
+  id: string;
+  org_id: string;
+  name: string;
+  description: string;
+  member_ids: string[];
+  member_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CourseGroup {
+  id: string;
+  course_id: string;
+  name: string;
+  description: string;
+  member_ids: string[];
+  member_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -636,4 +660,26 @@ export const api = {
     }
     return (await response.json()) as { status: string; version: string };
   },
+  listCohorts: () => request<{ cohorts: Cohort[] }>('/cohorts'),
+  createCohort: (input: { name: string; description: string }) =>
+    request<Cohort>('/cohorts', { method: 'POST', body: input }),
+  updateCohort: (id: string, input: { name?: string; description?: string }) =>
+    request<Cohort>(`/cohorts/${id}`, { method: 'PATCH', body: input }),
+  deleteCohort: (id: string) => request<void>(`/cohorts/${id}`, { method: 'DELETE' }),
+  setCohortMembers: (id: string, userIds: string[]) =>
+    request<Cohort>(`/cohorts/${id}/members`, { method: 'PUT', body: { user_ids: userIds } }),
+  enrolCohort: (courseId: string, input: { cohort_id: string; role: 'teacher' | 'student' }) =>
+    request<{ total: number; enrolled: number; updated: number; skipped: number }>(
+      `/courses/${courseId}/enrolments/cohort`,
+      { method: 'POST', body: input },
+    ),
+  listGroups: (courseId: string) =>
+    request<{ groups: CourseGroup[] }>(`/courses/${courseId}/groups`),
+  createGroup: (courseId: string, input: { name: string; description: string }) =>
+    request<CourseGroup>(`/courses/${courseId}/groups`, { method: 'POST', body: input }),
+  updateGroup: (id: string, input: { name?: string; description?: string }) =>
+    request<CourseGroup>(`/groups/${id}`, { method: 'PATCH', body: input }),
+  deleteGroup: (id: string) => request<void>(`/groups/${id}`, { method: 'DELETE' }),
+  setGroupMembers: (id: string, userIds: string[]) =>
+    request<CourseGroup>(`/groups/${id}/members`, { method: 'PUT', body: { user_ids: userIds } }),
 };

@@ -36,6 +36,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("GET /api/v1/courses/{id}/resources/{resourceID}/image", mw(http.HandlerFunc(h.image)))
 	mux.Handle("DELETE /api/v1/courses/{id}/resources/{resourceID}", mw(http.HandlerFunc(h.removeResource)))
 	mux.Handle("POST /api/v1/courses/{id}/enrolments", mw(http.HandlerFunc(h.enrol)))
+	mux.Handle("POST /api/v1/courses/{id}/enrolments/cohort", mw(http.HandlerFunc(h.enrolCohort)))
 	mux.Handle("DELETE /api/v1/courses/{id}/enrolments/{userID}", mw(http.HandlerFunc(h.unenrol)))
 }
 
@@ -260,6 +261,23 @@ func (h *Handler) enrol(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusCreated, enrolment)
 }
 
+func (h *Handler) enrolCohort(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in CohortEnrolInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	result, err := h.svc.EnrolCohort(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) unenrol(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.principal(w, r)
 	if !ok {
@@ -290,6 +308,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrUserNotInOrg):
 		httpapi.BadRequest(w, "validation_error", "Validation failed",
 			map[string]string{"email": "user is not a member of the organization"})
+	case errors.Is(err, ErrCohortNotFound):
+		httpapi.NotFound(w, "cohort.not_found", "Cohort not found")
 	default:
 		httpapi.Internal(w)
 	}

@@ -3,6 +3,7 @@ import {
   type ApiError,
   type AuditEventsResponse,
   api,
+  type Cohort,
   type Invitation,
   type MetaResponse,
   type OrgMember,
@@ -18,6 +19,11 @@ export function AdminPage() {
   const { t, lang } = useI18n();
   const [members, setMembers] = useState<OrgMember[] | null>(null);
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
+  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const [cohortName, setCohortName] = useState('');
+  const [cohortDescription, setCohortDescription] = useState('');
+  const [editingCohortId, setEditingCohortId] = useState<string | null>(null);
+  const [cohortDraftMembers, setCohortDraftMembers] = useState<string[]>([]);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<OrgRole>('student');
   const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
@@ -30,10 +36,11 @@ export function AdminPage() {
 
   const load = useCallback(async () => {
     try {
-      const [memberData, invitationData, auditData, pluginData, metaData, healthData] =
+      const [memberData, invitationData, cohortData, auditData, pluginData, metaData, healthData] =
         await Promise.all([
           api.listMembers(),
           api.listInvitations(),
+          api.listCohorts(),
           api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
           api.listPlugins(),
           api.meta(),
@@ -41,6 +48,7 @@ export function AdminPage() {
         ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
+      setCohorts(cohortData.cohorts);
       setAudit(auditData);
       setPlugins(pluginData.plugins);
       setMeta(metaData);
@@ -97,6 +105,61 @@ export function AdminPage() {
     setError(null);
     try {
       await api.revokeInvitation(invitationId);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createCohort = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createCohort({ name: cohortName, description: cohortDescription });
+      setCohortName('');
+      setCohortDescription('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCohort = async (cohortId: string) => {
+    if (!window.confirm(t('admin.deleteCohortConfirm'))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteCohort(cohortId);
+      if (editingCohortId === cohortId) setEditingCohortId(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleCohortMember = (userId: string, checked: boolean) => {
+    setCohortDraftMembers((current) =>
+      checked
+        ? current.includes(userId)
+          ? current
+          : [...current, userId]
+        : current.filter((id) => id !== userId),
+    );
+  };
+
+  const saveCohortMembers = async (cohortId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setCohortMembers(cohortId, cohortDraftMembers);
+      setEditingCohortId(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -271,6 +334,107 @@ export function AdminPage() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-cohorts-heading">
+        <h2 id="admin-cohorts-heading">{t('admin.cohorts')}</h2>
+        <form className="form form-inline" onSubmit={createCohort}>
+          <label className="field">
+            <span>{t('admin.cohortName')}</span>
+            <input
+              required
+              maxLength={150}
+              value={cohortName}
+              onChange={(event) => setCohortName(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.cohortDescription')}</span>
+            <input
+              maxLength={1000}
+              value={cohortDescription}
+              onChange={(event) => setCohortDescription(event.target.value)}
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {t('admin.cohortCreate')}
+            </button>
+          </div>
+        </form>
+        {cohorts.length === 0 && <p className="muted">{t('admin.cohortEmpty')}</p>}
+        {cohorts.map((cohort) => (
+          <article key={cohort.id} className="resource-item stack">
+            <div className="assignment-head">
+              <div>
+                <strong>{cohort.name}</strong>
+                {cohort.description && <span className="muted"> · {cohort.description}</span>}
+                <p className="metadata">
+                  {t('admin.cohortMembers')}: {cohort.member_count}
+                </p>
+              </div>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditingCohortId(editingCohortId === cohort.id ? null : cohort.id);
+                    setCohortDraftMembers(cohort.member_ids ?? []);
+                  }}
+                >
+                  {t('admin.editMembers')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  disabled={busy}
+                  onClick={() => void removeCohort(cohort.id)}
+                >
+                  {t('admin.delete')}
+                </button>
+              </div>
+            </div>
+            {!cohort.member_ids || cohort.member_ids.length === 0 ? (
+              <p className="muted">—</p>
+            ) : (
+              <p className="metadata">
+                {(cohort.member_ids ?? [])
+                  .map((id) => {
+                    const member = (members ?? []).find((m) => m.user_id === id);
+                    return member ? member.email : id;
+                  })
+                  .join(', ')}
+              </p>
+            )}
+            {editingCohortId === cohort.id && (
+              <div className="stack">
+                {(members ?? []).map((member) => (
+                  <label key={member.user_id} className="checkbox-field">
+                    <input
+                      type="checkbox"
+                      checked={cohortDraftMembers.includes(member.user_id)}
+                      onChange={(event) => toggleCohortMember(member.user_id, event.target.checked)}
+                    />
+                    <span>
+                      {member.display_name || member.email} ({member.email})
+                    </span>
+                  </label>
+                ))}
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-small btn-primary"
+                    disabled={busy}
+                    onClick={() => void saveCohortMembers(cohort.id)}
+                  >
+                    {t('admin.saveMembers')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </article>
+        ))}
       </section>
 
       <section className="card stack" aria-labelledby="admin-audit-heading">

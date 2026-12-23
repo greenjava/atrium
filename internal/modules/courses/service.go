@@ -18,6 +18,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/authz"
+	"github.com/jwaechter/atrium/internal/platform/cohortdir"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
@@ -55,6 +56,7 @@ var (
 	ErrResourceNotFound = errors.New("courses: resource not found")
 	ErrUserNotFound     = errors.New("courses: user not found")
 	ErrUserNotInOrg     = errors.New("courses: user is not a member of the organization")
+	ErrCohortNotFound   = errors.New("courses: cohort not found")
 )
 
 // ValidationError carries per-field validation messages.
@@ -219,6 +221,12 @@ type EnrolInput struct {
 	Role  string `json:"role"`
 }
 
+// CohortEnrolInput is the payload for enrolling a cohort into a course.
+type CohortEnrolInput struct {
+	CohortID string `json:"cohort_id"`
+	Role     string `json:"role"`
+}
+
 // Service implements course operations and authorization.
 type Service struct {
 	db           *database.DB
@@ -230,7 +238,12 @@ type Service struct {
 	images       ImageOptions
 	now          func() time.Time
 	beforeDelete func(ctx context.Context, courseID string) error
+	cohorts      cohortdir.Directory
 }
+
+// SetCohortDirectory registers the cohort member provider used for bulk cohort
+// enrolment.
+func (s *Service) SetCohortDirectory(dir cohortdir.Directory) { s.cohorts = dir }
 
 // SetBeforeDelete registers a hook called before a course is deleted from the
 // database, so other modules can release their files.
@@ -817,6 +830,95 @@ func (s *Service) Enrol(ctx context.Context, p auth.Principal, courseID string, 
 		Metadata: map[string]any{"course_id": courseID, "role": role},
 	})
 	return enrolment, nil
+}
+
+// CohortEnrolResult summarizes a cohort enrolment operation.
+type CohortEnrolResult struct {
+	Total    int `json:"total"`
+	Enrolled int `json:"enrolled"`
+	Updated  int `json:"updated"`
+	Skipped  int `json:"skipped"`
+}
+
+// EnrolCohort enrols all members of an organization cohort into a course.
+func (s *Service) EnrolCohort(ctx context.Context, p auth.Principal, courseID string, in CohortEnrolInput) (CohortEnrolResult, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return CohortEnrolResult{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return CohortEnrolResult{}, err
+	}
+	role := strings.ToLower(strings.TrimSpace(in.Role))
+	fields := map[string]string{}
+	if strings.TrimSpace(in.CohortID) == "" {
+		fields["cohort_id"] = "is required"
+	}
+	if role != CourseRoleTeacher && role != CourseRoleStudent {
+		fields["role"] = "must be teacher or student"
+	}
+	if len(fields) > 0 {
+		return CohortEnrolResult{}, &ValidationError{Fields: fields}
+	}
+	if s.cohorts == nil {
+		return CohortEnrolResult{}, fmt.Errorf("courses: cohort directory is not configured")
+	}
+	memberIDs, err := s.cohorts.MemberIDs(ctx, p.OrgID, in.CohortID)
+	if err != nil {
+		if errors.Is(err, cohortdir.ErrNotFound) {
+			return CohortEnrolResult{}, ErrCohortNotFound
+		}
+		return CohortEnrolResult{}, err
+	}
+	result := CohortEnrolResult{Total: len(memberIDs)}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	seen := map[string]bool{}
+	for _, userID := range memberIDs {
+		if seen[userID] {
+			continue
+		}
+		seen[userID] = true
+		member, err := s.orgs.IsMember(ctx, p.OrgID, userID)
+		if err != nil {
+			return CohortEnrolResult{}, err
+		}
+		if !member {
+			result.Skipped++
+			continue
+		}
+		existing, found, err := s.repo.GetEnrolment(ctx, courseID, userID)
+		if err != nil {
+			return CohortEnrolResult{}, err
+		}
+		if found && existing.Role == role {
+			result.Skipped++
+			continue
+		}
+		if err := s.repo.UpsertEnrolment(ctx, Enrolment{
+			CourseID: courseID, UserID: userID, Role: role, CreatedAt: now,
+		}); err != nil {
+			return CohortEnrolResult{}, err
+		}
+		if found {
+			result.Updated++
+		} else {
+			result.Enrolled++
+		}
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "enrolment.cohort.applied",
+		TargetType: "cohort", TargetID: in.CohortID,
+		Metadata: map[string]any{
+			"course_id": courseID, "role": role,
+			"enrolled": result.Enrolled, "updated": result.Updated, "skipped": result.Skipped,
+		},
+	})
+	return result, nil
+}
+
+// IsEnrolled reports whether a user has an enrolment in a course.
+func (s *Service) IsEnrolled(ctx context.Context, courseID, userID string) (bool, error) {
+	_, found, err := s.repo.GetEnrolment(ctx, courseID, userID)
+	return found, err
 }
 
 // Unenrol removes a user's membership from a course.

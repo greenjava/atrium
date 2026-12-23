@@ -320,7 +320,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -1531,6 +1531,129 @@ func TestGradebookAndSubmissionFilesFlow(t *testing.T) {
 	}
 	for _, want := range []string{
 		"submission.file.uploaded", "gradebook.item.created", "gradebook.grade.updated", "gradebook.item.deleted",
+	} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
+	}
+}
+
+func TestCohortsGroupsAndCohortEnrolmentFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "History"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	students := map[string]string{}
+	for _, name := range []string{"bob", "carol"} {
+		client := newTestClient(t, server.URL)
+		resp := client.post("/api/v1/auth/register", map[string]any{
+			"email": name + "@example.com", "password": "password123", "display_name": name,
+		})
+		expectStatus(t, resp, http.StatusCreated)
+		client.setCSRF(resp)
+		me := client.get("/api/v1/auth/me")
+		expectStatus(t, me, http.StatusOK)
+		userID, _ := me.data["user"].(map[string]any)["id"].(string)
+		students[name] = userID
+		if name == "bob" {
+			expectStatus(t, client.post("/api/v1/cohorts", map[string]any{"name": "No"}), http.StatusForbidden)
+			expectStatus(t, client.get("/api/v1/cohorts"), http.StatusForbidden)
+		}
+	}
+
+	cohort := alice.post("/api/v1/cohorts", map[string]any{"name": "2026", "description": "First year"})
+	expectStatus(t, cohort, http.StatusCreated)
+	cohortID, _ := cohort.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/cohorts", map[string]any{"name": " "}), http.StatusBadRequest)
+	members := alice.put("/api/v1/cohorts/"+cohortID+"/members", map[string]any{
+		"user_ids": []string{students["bob"], students["carol"]},
+	})
+	expectStatus(t, members, http.StatusOK)
+	if members.data["member_count"] != float64(2) {
+		t.Fatalf("unexpected cohort members: %s", members.raw)
+	}
+	cohorts := alice.get("/api/v1/cohorts")
+	expectStatus(t, cohorts, http.StatusOK)
+	if list, _ := cohorts.data["cohorts"].([]any); len(list) != 1 {
+		t.Fatalf("unexpected cohorts list: %s", cohorts.raw)
+	}
+
+	// Bulk cohort enrolment is idempotent.
+	enrol := alice.post("/api/v1/courses/"+courseID+"/enrolments/cohort", map[string]any{
+		"cohort_id": cohortID, "role": "student",
+	})
+	expectStatus(t, enrol, http.StatusOK)
+	if enrol.data["total"] != float64(2) || enrol.data["enrolled"] != float64(2) {
+		t.Fatalf("unexpected cohort enrolment: %s", enrol.raw)
+	}
+	again := alice.post("/api/v1/courses/"+courseID+"/enrolments/cohort", map[string]any{
+		"cohort_id": cohortID, "role": "student",
+	})
+	expectStatus(t, again, http.StatusOK)
+	if again.data["skipped"] != float64(2) {
+		t.Fatalf("second cohort enrolment should skip: %s", again.raw)
+	}
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments/cohort", map[string]any{
+		"cohort_id": "missing", "role": "student",
+	}), http.StatusNotFound)
+
+	bob := newTestClient(t, server.URL)
+	login := bob.post("/api/v1/auth/login", map[string]any{"email": "bob@example.com", "password": "password123"})
+	expectStatus(t, login, http.StatusOK)
+	bob.setCSRF(login)
+	bobCourses := bob.get("/api/v1/courses")
+	expectStatus(t, bobCourses, http.StatusOK)
+	if list, _ := bobCourses.data["courses"].([]any); len(list) != 1 || list[0].(map[string]any)["id"] != courseID {
+		t.Fatalf("cohort enrolment not visible to student: %s", bobCourses.raw)
+	}
+
+	// Course groups.
+	group := alice.post("/api/v1/courses/"+courseID+"/groups", map[string]any{"name": "Group A"})
+	expectStatus(t, group, http.StatusCreated)
+	groupID, _ := group.data["id"].(string)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/groups", map[string]any{"name": "No"}), http.StatusForbidden)
+	badMembers := alice.put("/api/v1/groups/"+groupID+"/members", map[string]any{
+		"user_ids": []string{students["bob"], "missing"},
+	})
+	expectStatus(t, badMembers, http.StatusBadRequest)
+	groupMembers := alice.put("/api/v1/groups/"+groupID+"/members", map[string]any{
+		"user_ids": []string{students["bob"]},
+	})
+	expectStatus(t, groupMembers, http.StatusOK)
+	if groupMembers.data["member_count"] != float64(1) {
+		t.Fatalf("unexpected group members: %s", groupMembers.raw)
+	}
+	aliceID, _ := alice.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.put("/api/v1/groups/"+groupID+"/members", map[string]any{
+		"user_ids": []string{aliceID},
+	}), http.StatusBadRequest)
+	groupsResp := alice.get("/api/v1/courses/" + courseID + "/groups")
+	expectStatus(t, groupsResp, http.StatusOK)
+	if list, _ := groupsResp.data["groups"].([]any); len(list) != 1 {
+		t.Fatalf("unexpected groups: %s", groupsResp.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/groups"), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/groups/"+groupID), http.StatusNoContent)
+	expectStatus(t, alice.delete("/api/v1/cohorts/"+cohortID), http.StatusNoContent)
+
+	auditResp := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, auditResp, http.StatusOK)
+	seen := map[string]bool{}
+	for _, event := range auditResp.data["events"].([]any) {
+		if action, ok := event.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{
+		"cohort.created", "cohort.members.updated", "enrolment.cohort.applied",
+		"group.created", "group.members.updated", "group.deleted", "cohort.deleted",
 	} {
 		if !seen[want] {
 			t.Errorf("missing audit action %q", want)

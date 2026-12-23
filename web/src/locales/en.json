@@ -150,6 +150,25 @@
     "deleteConfirm": "Delete this question?",
     "empty": "No questions in the bank yet."
   },
+  "groups": {
+    "open": "Groups",
+    "title": "Course groups",
+    "add": "Create a group",
+    "nameLabel": "Name",
+    "descriptionLabel": "Description",
+    "create": "Create group",
+    "delete": "Delete group",
+    "deleteConfirm": "Delete this group?",
+    "empty": "No groups yet.",
+    "members": "Members",
+    "editMembers": "Edit members",
+    "saveMembers": "Save members",
+    "noMembers": "No enrolled students.",
+    "cohortEnrol": "Enrol a cohort",
+    "cohortLabel": "Cohort",
+    "enrolCohortSubmit": "Enrol cohort",
+    "noCohorts": "No cohorts are defined yet."
+  },
   "quizzes": {
     "open": "Quizzes & QCM",
     "title": "Quizzes",
@@ -249,7 +268,17 @@
     "invitationCreated": "Invited",
     "invitationExpires": "Expires",
     "revoke": "Revoke",
-    "revokeConfirm": "Revoke this invitation?"
+    "revokeConfirm": "Revoke this invitation?",
+    "cohorts": "Cohorts",
+    "cohortName": "Cohort name",
+    "cohortDescription": "Description",
+    "cohortCreate": "Create cohort",
+    "cohortEmpty": "No cohorts yet.",
+    "cohortMembers": "Members",
+    "editMembers": "Edit members",
+    "saveMembers": "Save members",
+    "deleteCohortConfirm": "Delete this cohort?",
+    "delete": "Delete"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -264,6 +293,8 @@
     "grade_item_not_found": "Grade item not found.",
     "student_not_found": "Student not found.",
     "submission_file_not_found": "Submission file not found.",
+    "cohort_not_found": "Cohort not found.",
+    "group_not_found": "Group not found.",
     "assignment_not_found": "Assignment not found.",
     "announcement_not_found": "Announcement not found.",
     "submission_not_found": "Submission not found.",

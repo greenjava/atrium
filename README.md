@@ -13,6 +13,7 @@ The first milestone implements the core platform:
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
 - a course gradebook aggregating assignment grades, best quiz scores and manual grade items;
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
+- cohorts, course groups and bulk cohort enrolment for simplified registration;
 - question bank and multiple-choice quizzes with auto-graded attempts and results;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
 - a React + TypeScript single-page application embedded in the binary;
@@ -222,6 +223,7 @@ internal/modules
   announcements       course announcements
   assignments         assignments, submissions, file attachments and grading
   gradebook           course gradebook from assignments, quizzes and manual items
+  groups              organization cohorts and course groups
   quizzes             question banks, QCM, attempts and auto-grading
   audit               audit event storage and read API
   plugins             plugin listing and action HTTP endpoints
@@ -315,8 +317,8 @@ risk; they do not replace code review for security and business logic.
 
 Near term: richer quizzes (more question types, partial credit, review modes,
 attachments), weighted gradebook categories, forums, notifications, general
-file uploads, groups and cohorts, course completion, reporting, LTI 1.3,
-SSO (OIDC/SAML) and SCIM.
+file uploads, group-restricted activities/groupings, course completion,
+reporting, LTI 1.3, SSO (OIDC/SAML) and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

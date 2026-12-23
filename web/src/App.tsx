@@ -8,6 +8,7 @@ import { AuthPage } from './pages/AuthPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { GradebookPage } from './pages/GradebookPage';
+import { GroupsPage } from './pages/GroupsPage';
 import { QuizzesPage } from './pages/QuizzesPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
@@ -72,6 +73,7 @@ export default function App() {
         <Route path="courses/:id" element={<CoursePage />} />
         <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
         <Route path="courses/:id/gradebook" element={<GradebookPage />} />
+        <Route path="courses/:id/groups" element={<GroupsPage />} />
         <Route
           path="admin"
           element={me.role === 'owner' ? <AdminPage /> : <Navigate to="/" replace />}

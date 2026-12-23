@@ -150,6 +150,25 @@
     "deleteConfirm": "Supprimer cette question ?",
     "empty": "Aucune question dans la banque pour le moment."
   },
+  "groups": {
+    "open": "Groupes",
+    "title": "Groupes du cours",
+    "add": "Créer un groupe",
+    "nameLabel": "Nom",
+    "descriptionLabel": "Description",
+    "create": "Créer le groupe",
+    "delete": "Supprimer le groupe",
+    "deleteConfirm": "Supprimer ce groupe ?",
+    "empty": "Aucun groupe pour le moment.",
+    "members": "Membres",
+    "editMembers": "Modifier les membres",
+    "saveMembers": "Enregistrer les membres",
+    "noMembers": "Aucun étudiant inscrit.",
+    "cohortEnrol": "Inscrire une cohorte",
+    "cohortLabel": "Cohorte",
+    "enrolCohortSubmit": "Inscrire la cohorte",
+    "noCohorts": "Aucune cohorte définie pour le moment."
+  },
   "quizzes": {
     "open": "QCM et quiz",
     "title": "Quiz",
@@ -249,7 +268,17 @@
     "invitationCreated": "Invité le",
     "invitationExpires": "Expire le",
     "revoke": "Révoquer",
-    "revokeConfirm": "Révoquer cette invitation ?"
+    "revokeConfirm": "Révoquer cette invitation ?",
+    "cohorts": "Cohortes",
+    "cohortName": "Nom de la cohorte",
+    "cohortDescription": "Description",
+    "cohortCreate": "Créer la cohorte",
+    "cohortEmpty": "Aucune cohorte pour le moment.",
+    "cohortMembers": "Membres",
+    "editMembers": "Modifier les membres",
+    "saveMembers": "Enregistrer les membres",
+    "deleteCohortConfirm": "Supprimer cette cohorte ?",
+    "delete": "Supprimer"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -264,6 +293,8 @@
     "grade_item_not_found": "Élément de notation introuvable.",
     "student_not_found": "Étudiant introuvable.",
     "submission_file_not_found": "Fichier de remise introuvable.",
+    "cohort_not_found": "Cohorte introuvable.",
+    "group_not_found": "Groupe introuvable.",
     "assignment_not_found": "Devoir introuvable.",
     "announcement_not_found": "Annonce introuvable.",
     "submission_not_found": "Remise introuvable.",

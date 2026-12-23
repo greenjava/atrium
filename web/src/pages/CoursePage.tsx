@@ -5,6 +5,7 @@ import {
   type ApiError,
   type Assignment,
   api,
+  type Cohort,
   type CourseDetail,
   type Resource,
   type ResourceType,
@@ -22,6 +23,9 @@ export function CoursePage() {
   const [detail, setDetail] = useState<CourseDetail | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[] | null>(null);
   const [assignments, setAssignments] = useState<Assignment[] | null>(null);
+  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const [cohortId, setCohortId] = useState('');
+  const [cohortRole, setCohortRole] = useState<'student' | 'teacher'>('student');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | Error | null>(null);
 
@@ -55,6 +59,13 @@ export function CoursePage() {
       setDetail(data);
       setAnnouncements(annData.announcements);
       setAssignments(assignData.assignments);
+      if (data.can_manage) {
+        const cohortData = await api.listCohorts();
+        setCohorts(cohortData.cohorts);
+        setCohortId((current) => current || (cohortData.cohorts[0]?.id ?? ''));
+      } else {
+        setCohorts([]);
+      }
       setEditTitle(data.title);
       setEditSummary(data.summary);
       setError(null);
@@ -203,6 +214,12 @@ export function CoursePage() {
     );
   };
 
+  const enrolCohort = (event: FormEvent) => {
+    event.preventDefault();
+    if (!id || !cohortId) return;
+    void run(() => api.enrolCohort(id, { cohort_id: cohortId, role: cohortRole }));
+  };
+
   const formatDate = (iso: string) => {
     if (!iso) return '';
     const date = new Date(iso);
@@ -249,6 +266,11 @@ export function CoursePage() {
           {detail.summary && <p className="muted">{detail.summary}</p>}
         </div>
         <div className="form-actions">
+          {detail.can_manage && (
+            <Link to={`/courses/${detail.id}/groups`} className="btn btn-ghost">
+              {t('groups.open')}
+            </Link>
+          )}
           <Link to={`/courses/${detail.id}/gradebook`} className="btn btn-ghost">
             {t('gradebook.open')}
           </Link>
@@ -631,6 +653,36 @@ export function CoursePage() {
               </button>
             </div>
           </form>
+          {cohorts.length > 0 && (
+            <form className="form form-inline" onSubmit={enrolCohort}>
+              <label className="field">
+                <span>{t('groups.cohortLabel')}</span>
+                <select value={cohortId} onChange={(event) => setCohortId(event.target.value)}>
+                  {cohorts.map((cohort) => (
+                    <option key={cohort.id} value={cohort.id}>
+                      {cohort.name} ({cohort.member_count})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>{t('course.enrolRole')}</span>
+                <select
+                  value={cohortRole}
+                  onChange={(event) => setCohortRole(event.target.value as 'student' | 'teacher')}
+                >
+                  <option value="student">{t('roles.student')}</option>
+                  <option value="teacher">{t('roles.teacher')}</option>
+                </select>
+              </label>
+              <div className="form-actions">
+                <button type="submit" className="btn btn-ghost" disabled={busy}>
+                  {t('groups.enrolCohortSubmit')}
+                </button>
+              </div>
+            </form>
+          )}
+          {cohorts.length === 0 && <p className="hint">{t('groups.noCohorts')}</p>}
           {(detail.enrolments ?? []).length === 0 ? (
             <p className="muted">{t('course.noMembers')}</p>
           ) : (

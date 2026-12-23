@@ -186,6 +186,10 @@ func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Se
 		PluginDataDir: filepath.Join(t.TempDir(), "plugin-data"),
 		PluginTimeout: 3 * time.Second,
 		FilesDir:      filepath.Join(t.TempDir(), "files"),
+		FilesDriver:   "local",
+		S3Region:      "us-east-1",
+		ImageMaxDim:   1600,
+		ImageThumbDim: 320,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	application, err := New(context.Background(), cfg, logger)
@@ -1035,6 +1039,8 @@ func TestImageResourceFlow(t *testing.T) {
 		resources[0].(map[string]any)["mime_type"] != "image/png" {
 		t.Fatalf("image resource missing from course: %s", courseDetail.raw)
 	}
+	expectStatus(t, bob.get(imagePath+"?size=bogus"), http.StatusBadRequest)
+	expectStatus(t, bob.get(imagePath+"?size=thumb"), http.StatusOK)
 	imageResp := bob.get(imagePath)
 	expectStatus(t, imageResp, http.StatusOK)
 	if !bytes.Equal(imageResp.raw, imageBytes) {

@@ -107,9 +107,14 @@ func Migrations() []database.Migration {
 	if err != nil {
 		panic(fmt.Sprintf("courses: read migration 0002: %v", err))
 	}
+	third, err := migrationsFS.ReadFile("migrations/0003_image_variants.sql")
+	if err != nil {
+		panic(fmt.Sprintf("courses: read migration 0003: %v", err))
+	}
 	return []database.Migration{
 		{Module: "courses", Version: 1, Name: "init", SQL: string(first)},
 		{Module: "courses", Version: 2, Name: "image_resources", SQL: string(second)},
+		{Module: "courses", Version: 3, Name: "image_variants", SQL: string(third)},
 	}
 }
 
@@ -142,20 +147,24 @@ type Section struct {
 
 // Resource is a learning resource inside a section.
 type Resource struct {
-	ID        string `json:"id"`
-	CourseID  string `json:"course_id"`
-	SectionID string `json:"section_id"`
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Content   string `json:"content,omitempty"`
-	URL       string `json:"url,omitempty"`
-	MimeType  string `json:"mime_type,omitempty"`
-	FileName  string `json:"file_name,omitempty"`
-	FileSize  int    `json:"file_size,omitempty"`
-	Position  int    `json:"position"`
-	CreatedBy string `json:"created_by"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID            string `json:"id"`
+	CourseID      string `json:"course_id"`
+	SectionID     string `json:"section_id"`
+	Type          string `json:"type"`
+	Title         string `json:"title"`
+	Content       string `json:"content,omitempty"`
+	URL           string `json:"url,omitempty"`
+	MimeType      string `json:"mime_type,omitempty"`
+	FileName      string `json:"file_name,omitempty"`
+	FileSize      int    `json:"file_size,omitempty"`
+	ThumbnailMime string `json:"thumbnail_mime,omitempty"`
+	ThumbnailSize int    `json:"thumbnail_size,omitempty"`
+	ResizedMime   string `json:"resized_mime,omitempty"`
+	ResizedSize   int    `json:"resized_size,omitempty"`
+	Position      int    `json:"position"`
+	CreatedBy     string `json:"created_by"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // Enrolment is a user's course membership with resolved user details.
@@ -212,28 +221,30 @@ type EnrolInput struct {
 
 // Service implements course operations and authorization.
 type Service struct {
-	db    *database.DB
-	repo  *repository
-	users directory.Users
-	orgs  OrgMembership
-	audit audit.Recorder
-	files FileStore
-	now   func() time.Time
+	db     *database.DB
+	repo   *repository
+	users  directory.Users
+	orgs   OrgMembership
+	audit  audit.Recorder
+	files  FileStore
+	images ImageOptions
+	now    func() time.Time
 }
 
 // NewService returns a courses service.
-func NewService(db *database.DB, users directory.Users, orgs OrgMembership, recorder audit.Recorder, files FileStore) *Service {
+func NewService(db *database.DB, users directory.Users, orgs OrgMembership, recorder audit.Recorder, files FileStore, images ImageOptions) *Service {
 	if recorder == nil {
 		recorder = audit.NopRecorder{}
 	}
 	return &Service{
-		db:    db,
-		repo:  newRepository(db),
-		users: users,
-		orgs:  orgs,
-		audit: recorder,
-		files: files,
-		now:   time.Now,
+		db:     db,
+		repo:   newRepository(db),
+		users:  users,
+		orgs:   orgs,
+		audit:  recorder,
+		files:  files,
+		images: images.withDefaults(),
+		now:    time.Now,
 	}
 }
 
@@ -399,7 +410,7 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, courseID string)
 	if s.files != nil {
 		for _, res := range resources {
 			if res.Type == ResourceTypeImage {
-				_ = s.files.Delete(ctx, res.ID)
+				s.deleteImageFiles(ctx, res.ID)
 			}
 		}
 	}
@@ -534,7 +545,7 @@ func (s *Service) DeleteResource(ctx context.Context, p auth.Principal, courseID
 		return err
 	}
 	if res.Type == ResourceTypeImage && s.files != nil {
-		_ = s.files.Delete(ctx, res.ID)
+		s.deleteImageFiles(ctx, res.ID)
 	}
 	_ = s.audit.Record(ctx, audit.Event{
 		OrgID: p.OrgID, ActorID: p.UserID, Action: "resource.deleted", TargetType: "resource", TargetID: resourceID,
@@ -562,38 +573,73 @@ func (s *Service) UploadImageResource(ctx context.Context, p auth.Principal, cou
 	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
 		fields["title"] = "must be between 1 and 200 characters"
 	}
-	mimeType := ""
+	var variants imageVariants
 	switch {
 	case len(in.Data) == 0:
 		fields["file"] = "is required"
 	case len(in.Data) > maxImageBytes:
 		fields["file"] = "must be at most 5 MiB"
 	default:
-		mimeType = http.DetectContentType(in.Data)
-		if !allowedImageMimes[mimeType] {
+		detected := http.DetectContentType(in.Data)
+		if !allowedImageMimes[detected] {
 			fields["file"] = "must be a JPEG, PNG, GIF or WebP image"
+		} else {
+			var err error
+			variants, err = processImage(in.Data, s.images.MaxDimension, s.images.ThumbnailDimension)
+			if err != nil {
+				fields["file"] = "must be a valid JPEG, PNG, GIF or WebP image"
+			}
 		}
 	}
 	if len(fields) > 0 {
 		return Resource{}, &ValidationError{Fields: fields}
 	}
-	fileName := sanitizeFileName(in.FileName, mimeType)
+	fileName := sanitizeFileName(in.FileName, variants.mimeType)
 	now := s.now().UTC().Format(time.RFC3339Nano)
 	resource := Resource{
-		ID:        idgen.New(),
-		CourseID:  courseID,
-		SectionID: in.SectionID,
-		Type:      ResourceTypeImage,
-		Title:     title,
-		MimeType:  mimeType,
-		FileName:  fileName,
-		FileSize:  len(in.Data),
-		CreatedBy: p.UserID,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:            idgen.New(),
+		CourseID:      courseID,
+		SectionID:     in.SectionID,
+		Type:          ResourceTypeImage,
+		Title:         title,
+		MimeType:      variants.mimeType,
+		FileName:      fileName,
+		FileSize:      len(in.Data),
+		ThumbnailMime: variants.thumbMime,
+		ThumbnailSize: len(variants.thumb),
+		ResizedMime:   variants.resizedMime,
+		ResizedSize:   len(variants.resized),
+		CreatedBy:     p.UserID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
-	if err := s.files.Save(ctx, resource.ID, in.Data); err != nil {
+	saved := make([]string, 0, 3)
+	save := func(key string, payload []byte) error {
+		if err := s.files.Save(ctx, key, payload); err != nil {
+			return err
+		}
+		saved = append(saved, key)
+		return nil
+	}
+	cleanup := func() {
+		for _, key := range saved {
+			_ = s.files.Delete(ctx, key)
+		}
+	}
+	if err := save(resource.ID, in.Data); err != nil {
 		return Resource{}, fmt.Errorf("courses: save image: %w", err)
+	}
+	if len(variants.resized) > 0 {
+		if err := save(resizedKey(resource.ID), variants.resized); err != nil {
+			cleanup()
+			return Resource{}, fmt.Errorf("courses: save resized image: %w", err)
+		}
+	}
+	if len(variants.thumb) > 0 {
+		if err := save(thumbKey(resource.ID), variants.thumb); err != nil {
+			cleanup()
+			return Resource{}, fmt.Errorf("courses: save thumbnail: %w", err)
+		}
 	}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
 		pos, err := s.repo.NextResourcePosition(ctx, tx, in.SectionID)
@@ -604,7 +650,7 @@ func (s *Service) UploadImageResource(ctx context.Context, p auth.Principal, cou
 		return s.repo.InsertResource(ctx, tx, resource)
 	})
 	if err != nil {
-		_ = s.files.Delete(ctx, resource.ID)
+		cleanup()
 		return Resource{}, err
 	}
 	_ = s.audit.Record(ctx, audit.Event{
@@ -614,8 +660,9 @@ func (s *Service) UploadImageResource(ctx context.Context, p auth.Principal, cou
 	return resource, nil
 }
 
-// GetImage opens an image resource for a course reader.
-func (s *Service) GetImage(ctx context.Context, p auth.Principal, courseID, resourceID string) (Resource, io.ReadCloser, error) {
+// GetImage opens an image resource variant ("original", "large" or "thumb") for
+// a course reader.
+func (s *Service) GetImage(ctx context.Context, p auth.Principal, courseID, resourceID, size string) (Resource, io.ReadCloser, error) {
 	if _, err := s.getCourse(ctx, p, courseID); err != nil {
 		return Resource{}, nil, err
 	}
@@ -636,14 +683,45 @@ func (s *Service) GetImage(ctx context.Context, p auth.Principal, courseID, reso
 	if res.Type != ResourceTypeImage || res.MimeType == "" {
 		return Resource{}, nil, ErrResourceNotFound
 	}
-	reader, err := s.files.Open(ctx, res.ID)
+	key, mimeType, fileSize, err := selectImageVariant(res, size)
+	if err != nil {
+		return Resource{}, nil, err
+	}
+	reader, err := s.files.Open(ctx, key)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Resource{}, nil, ErrResourceNotFound
 		}
 		return Resource{}, nil, fmt.Errorf("courses: open image: %w", err)
 	}
+	res.MimeType = mimeType
+	res.FileSize = fileSize
 	return res, reader, nil
+}
+
+func selectImageVariant(res Resource, rawSize string) (key, mimeType string, size int, err error) {
+	switch strings.ToLower(strings.TrimSpace(rawSize)) {
+	case "", "large":
+		if res.ResizedMime != "" {
+			return resizedKey(res.ID), res.ResizedMime, res.ResizedSize, nil
+		}
+		return res.ID, res.MimeType, res.FileSize, nil
+	case "original":
+		return res.ID, res.MimeType, res.FileSize, nil
+	case "thumb":
+		if res.ThumbnailMime != "" {
+			return thumbKey(res.ID), res.ThumbnailMime, res.ThumbnailSize, nil
+		}
+		return res.ID, res.MimeType, res.FileSize, nil
+	default:
+		return "", "", 0, &ValidationError{Fields: map[string]string{"size": "must be original, large or thumb"}}
+	}
+}
+
+func (s *Service) deleteImageFiles(ctx context.Context, resourceID string) {
+	for _, key := range []string{resourceID, resizedKey(resourceID), thumbKey(resourceID)} {
+		_ = s.files.Delete(ctx, key)
+	}
 }
 
 func sanitizeFileName(name, mimeType string) string {

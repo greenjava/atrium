@@ -38,6 +38,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.FilesDir != "data/files" {
 		t.Fatalf("unexpected files default: %q", cfg.FilesDir)
 	}
+	if cfg.FilesDriver != "local" || cfg.ImageMaxDim != 1600 || cfg.ImageThumbDim != 320 {
+		t.Fatalf("unexpected storage/image defaults: %+v", cfg)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -52,6 +55,16 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "/var/lib/atrium/plugin-data")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "1500")
 	t.Setenv("ATRIUM_FILES_DIR", "/var/lib/atrium/files")
+	t.Setenv("ATRIUM_FILES_DRIVER", "s3")
+	t.Setenv("ATRIUM_S3_BUCKET", "atrium-bucket")
+	t.Setenv("ATRIUM_S3_REGION", "eu-west-3")
+	t.Setenv("ATRIUM_S3_ENDPOINT", "http://minio:9000")
+	t.Setenv("ATRIUM_S3_PREFIX", "lms")
+	t.Setenv("ATRIUM_S3_ACCESS_KEY_ID", "key")
+	t.Setenv("ATRIUM_S3_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("ATRIUM_S3_PATH_STYLE", "true")
+	t.Setenv("ATRIUM_IMAGE_MAX_DIMENSION", "1200")
+	t.Setenv("ATRIUM_IMAGE_THUMBNAIL_DIMENSION", "240")
 
 	cfg, err := Load()
 	if err != nil {
@@ -69,6 +82,11 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.FilesDir != "/var/lib/atrium/files" {
 		t.Fatalf("unexpected files override: %q", cfg.FilesDir)
 	}
+	if cfg.FilesDriver != "s3" || cfg.S3Bucket != "atrium-bucket" || cfg.S3Region != "eu-west-3" ||
+		cfg.S3Endpoint != "http://minio:9000" || cfg.S3Prefix != "lms" || cfg.S3AccessKeyID != "key" ||
+		cfg.S3SecretKey != "secret" || !cfg.S3PathStyle || cfg.ImageMaxDim != 1200 || cfg.ImageThumbDim != 240 {
+		t.Fatalf("unexpected storage overrides: %+v", cfg)
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -85,6 +103,11 @@ func TestLoadErrors(t *testing.T) {
 		{"low cost", "ATRIUM_BCRYPT_COST", "2"},
 		{"bad plugin timeout", "ATRIUM_PLUGIN_TIMEOUT_MS", "abc"},
 		{"zero plugin timeout", "ATRIUM_PLUGIN_TIMEOUT_MS", "0"},
+		{"bad files driver", "ATRIUM_FILES_DRIVER", "ftp"},
+		{"s3 without bucket", "ATRIUM_FILES_DRIVER", "s3"},
+		{"bad s3 path style", "ATRIUM_S3_PATH_STYLE", "maybe"},
+		{"bad image max", "ATRIUM_IMAGE_MAX_DIMENSION", "10"},
+		{"bad image thumb", "ATRIUM_IMAGE_THUMBNAIL_DIMENSION", "abc"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,6 +123,7 @@ func TestValidate(t *testing.T) {
 	valid := Config{
 		Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour,
 		PluginsDir: "plugins", PluginDataDir: "plugin-data", PluginTimeout: time.Second, FilesDir: "data/files",
+		FilesDriver: "local", ImageMaxDim: 1600, ImageThumbDim: 320,
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)

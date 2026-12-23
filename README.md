@@ -81,6 +81,16 @@ for the frontend to work. Open <http://localhost:5173> during development.
 | `ATRIUM_PLUGIN_DATA_DIR` | `plugin-data` | Per-plugin persistent storage directory (`/data` in WASM) |
 | `ATRIUM_PLUGIN_TIMEOUT_MS` | `3000` | Timeout per plugin invocation |
 | `ATRIUM_FILES_DIR` | `data/files` | Local storage directory for uploaded image resources |
+| `ATRIUM_FILES_DRIVER` | `local` | `local` or `s3` |
+| `ATRIUM_S3_BUCKET` | — | S3 bucket (required for `s3`) |
+| `ATRIUM_S3_REGION` | `us-east-1` | S3 region |
+| `ATRIUM_S3_ENDPOINT` | — | Custom S3-compatible endpoint (MinIO, R2, etc.) |
+| `ATRIUM_S3_PREFIX` | `atrium` | Object key prefix |
+| `ATRIUM_S3_ACCESS_KEY_ID` | — | Static access key (optional, default AWS credential chain) |
+| `ATRIUM_S3_SECRET_ACCESS_KEY` | — | Static secret key |
+| `ATRIUM_S3_PATH_STYLE` | `false` | Use path-style bucket URLs (often needed for MinIO) |
+| `ATRIUM_IMAGE_MAX_DIMENSION` | `1600` | Max width/height of the resized main image |
+| `ATRIUM_IMAGE_THUMBNAIL_DIMENSION` | `320` | Max width/height of thumbnails |
 
 Commands:
 
@@ -132,6 +142,41 @@ and `course-journal` (events + storage). The invocation contract is documented
 in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
 rationale in [`docs/adr/0004-wasm-plugins.md`](docs/adr/0004-wasm-plugins.md).
 
+## Image resources
+
+Course managers can upload image resources with
+`POST /api/v1/courses/{courseId}/resources/image` (multipart `section_id`,
+`title`, `file`, PNG/JPEG/GIF/WebP up to 5 MiB). At upload time Atrium:
+
+- validates and decodes the image;
+- stores the original under a UUID key;
+- generates a **resized** main variant bounded by
+  `ATRIUM_IMAGE_MAX_DIMENSION` (default 1600px) when the image is larger;
+- generates a **thumbnail** bounded by `ATRIUM_IMAGE_THUMBNAIL_DIMENSION`
+  (default 320px) when the image is larger.
+
+Derived variants are encoded as JPEG for JPEG sources and PNG otherwise (GIF
+and WebP originals are preserved; derived variants are static). Images are
+served through
+`GET /api/v1/courses/{courseId}/resources/{resourceId}/image?size=original|large|thumb`
+(default `large`, falling back to the original when no variant exists). The
+course UI displays thumbnails linked to the original image.
+
+Storage is local by default (`ATRIUM_FILES_DIR`). For S3 or S3-compatible
+storage:
+
+```bash
+# Set endpoint for MinIO/R2 (optional)
+export ATRIUM_FILES_DRIVER=s3
+export ATRIUM_S3_BUCKET=my-bucket
+export ATRIUM_S3_REGION=eu-west-3
+export ATRIUM_S3_ENDPOINT=https://s3.example.com
+export ATRIUM_S3_ACCESS_KEY_ID=...
+export ATRIUM_S3_SECRET_ACCESS_KEY=...
+export ATRIUM_S3_PATH_STYLE=true
+./bin/atrium serve
+```
+
 ## Architecture
 
 Atrium is a **modular monolith**:
@@ -147,7 +192,7 @@ internal/platform     shared infrastructure and contracts (no feature logic)
   courseaccess        cross-module course authorization contract
   database            connection, migrations, dialect helpers
   directory           cross-module user lookup contract
-  filestore           local binary file storage (image resources)
+  filestore           local filesystem and S3-compatible object storage
   httpapi             JSON helpers, errors, middleware
   idgen               UUIDs and random tokens
   module              module manifest registry
@@ -231,8 +276,9 @@ risk; they do not replace code review for security and business logic.
   Question bank, quiz editing and results are manageable via API/UI; question
   editing in the UI is limited to create/delete while PUT update exists in API.
 - Image resources support PNG, JPEG, GIF and WebP up to 5 MiB, stored locally
-  under `ATRIUM_FILES_DIR`; there is no S3/object storage backend or image
-  resizing yet.
+  or in S3-compatible storage. Derived variants are JPEG or PNG only; there is
+  no CDN/public signed URL mode, crop/format conversion API or animated
+  thumbnail support yet.
 
 ## Roadmap
 

@@ -62,6 +62,10 @@ export interface Resource {
   mime_type?: string;
   file_name?: string;
   file_size?: number;
+  thumbnail_mime?: string;
+  thumbnail_size?: number;
+  resized_mime?: string;
+  resized_size?: number;
   position: number;
   created_by: string;
   created_at: string;

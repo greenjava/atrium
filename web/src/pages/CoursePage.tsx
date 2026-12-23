@@ -464,12 +464,20 @@ export function CoursePage() {
                       </a>
                     )}
                     {resource.type === 'image' && (
-                      <img
-                        className="resource-image"
-                        src={`/api/v1/courses/${detail.id}/resources/${resource.id}/image`}
-                        alt={resource.title}
-                        loading="lazy"
-                      />
+                      <a
+                        className="resource-image-link"
+                        href={`/api/v1/courses/${detail.id}/resources/${resource.id}/image?size=original`}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        title={resource.title}
+                      >
+                        <img
+                          className="resource-thumbnail"
+                          src={`/api/v1/courses/${detail.id}/resources/${resource.id}/image?size=thumb`}
+                          alt={resource.title}
+                          loading="lazy"
+                        />
+                      </a>
                     )}
                   </li>
                 ))}

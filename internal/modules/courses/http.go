@@ -213,7 +213,7 @@ func (h *Handler) image(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, reader, err := h.svc.GetImage(r.Context(), p, r.PathValue("id"), r.PathValue("resourceID"))
+	res, reader, err := h.svc.GetImage(r.Context(), p, r.PathValue("id"), r.PathValue("resourceID"), r.URL.Query().Get("size"))
 	if err != nil {
 		writeServiceError(w, err)
 		return

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,7 +97,7 @@ func newCourseEnv(t *testing.T) *courseEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(db, users, orgs, recorder, store)
+	svc := NewService(db, users, orgs, recorder, store, ImageOptions{})
 	return &courseEnv{
 		svc:      svc,
 		recorder: recorder,
@@ -496,7 +498,7 @@ func TestServiceAuditDefaultsToNopAndClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(db, fakeUsers{}, fakeOrgs{}, nil, store)
+	svc := NewService(db, fakeUsers{}, fakeOrgs{}, nil, store, ImageOptions{})
 	if svc.now == nil {
 		t.Fatal("clock should be initialized")
 	}
@@ -507,13 +509,119 @@ func ptr(s string) *string { return &s }
 
 func testPNG(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	return testPNGSize(t, 2, 2)
+}
+
+func testPNGSize(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			if (x+y)%2 == 0 {
+				img.Set(x, y, color.RGBA{R: 255, A: 255})
+			} else {
+				img.Set(x, y, color.RGBA{G: 255, A: 255})
+			}
+		}
+	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestUploadImageVariants(t *testing.T) {
+	env := newCourseEnv(t)
+	env.svc.images = ImageOptions{MaxDimension: 800, ThumbnailDimension: 200}
+	ctx := context.Background()
+	course, err := env.svc.Create(ctx, env.teacher, CreateCourseInput{Title: "Course"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro := course.Sections[0]
+	original := testPNGSize(t, 1000, 500)
+
+	resource, err := env.svc.UploadImageResource(ctx, env.teacher, course.ID, UploadImageInput{
+		SectionID: intro.ID, Title: "Large", FileName: "large.png", Data: original,
+	})
+	if err != nil {
+		t.Fatalf("UploadImageResource: %v", err)
+	}
+	if resource.MimeType != "image/png" || resource.FileSize != len(original) {
+		t.Fatalf("unexpected original metadata: %+v", resource)
+	}
+	if resource.ResizedMime != "image/png" || resource.ResizedSize == 0 ||
+		resource.ThumbnailMime != "image/png" || resource.ThumbnailSize == 0 {
+		t.Fatalf("expected generated variants: %+v", resource)
+	}
+
+	checkVariant := func(size string, wantW, wantH int, wantMime string) {
+		t.Helper()
+		res, reader, err := env.svc.GetImage(ctx, env.teacher, course.ID, resource.ID, size)
+		if err != nil {
+			t.Fatalf("GetImage %s: %v", size, err)
+		}
+		data, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.MimeType != wantMime || res.FileSize != len(data) {
+			t.Fatalf("GetImage %s metadata: %+v", size, res)
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("decode %s: %v", size, err)
+		}
+		if cfg.Width != wantW || cfg.Height != wantH {
+			t.Fatalf("GetImage %s dimensions = %dx%d, want %dx%d", size, cfg.Width, cfg.Height, wantW, wantH)
+		}
+	}
+	checkVariant("original", 1000, 500, "image/png")
+	checkVariant("", 800, 400, "image/png")
+	checkVariant("large", 800, 400, "image/png")
+	checkVariant("thumb", 200, 100, "image/png")
+
+	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, resource.ID, "huge"); err == nil {
+		t.Fatal("expected invalid size validation error")
+	}
+
+	if err := env.svc.DeleteResource(ctx, env.teacher, course.ID, resource.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{resource.ID, resizedKey(resource.ID), thumbKey(resource.ID)} {
+		if _, err := env.store.Open(ctx, key); err == nil {
+			t.Errorf("variant %q should be deleted", key)
+		}
+	}
+}
+
+func TestProcessImageJPEG(t *testing.T) {
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 400, 200))
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	variants, err := processImage(buf.Bytes(), 100, 50)
+	if err != nil {
+		t.Fatalf("processImage: %v", err)
+	}
+	if variants.mimeType != "image/jpeg" || variants.resizedMime != "image/jpeg" ||
+		variants.thumbMime != "image/jpeg" {
+		t.Fatalf("unexpected jpeg variants: %+v", variants)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(variants.resized))
+	if err != nil || cfg.Width != 100 || cfg.Height != 50 {
+		t.Fatalf("resized config = %+v err=%v", cfg, err)
+	}
+	cfg, _, err = image.DecodeConfig(bytes.NewReader(variants.thumb))
+	if err != nil || cfg.Width != 50 || cfg.Height != 25 {
+		t.Fatalf("thumb config = %+v err=%v", cfg, err)
+	}
+	if _, err := processImage([]byte("not an image"), 100, 50); err == nil {
+		t.Fatal("expected decode error")
+	}
 }
 
 func TestUploadImageResource(t *testing.T) {
@@ -573,13 +681,13 @@ func TestUploadImageResource(t *testing.T) {
 	}
 
 	// Not yet enrolled: forbidden. Managers always have access.
-	if _, _, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID); !errors.Is(err, ErrForbidden) {
+	if _, _, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden before enrolment, got %v", err)
 	}
 	if _, err := env.svc.Enrol(ctx, env.teacher, course.ID, EnrolInput{Email: "student@example.com", Role: CourseRoleStudent}); err != nil {
 		t.Fatal(err)
 	}
-	res, reader, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID)
+	res, reader, err := env.svc.GetImage(ctx, env.student, course.ID, resource.ID, "")
 	if err != nil {
 		t.Fatalf("GetImage: %v", err)
 	}
@@ -599,13 +707,13 @@ func TestUploadImageResource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, page.ID); !errors.Is(err, ErrResourceNotFound) {
+	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, page.ID, ""); !errors.Is(err, ErrResourceNotFound) {
 		t.Fatalf("expected ErrResourceNotFound for page resource, got %v", err)
 	}
 	if err := env.svc.DeleteResource(ctx, env.teacher, course.ID, resource.ID); err != nil {
 		t.Fatalf("DeleteResource: %v", err)
 	}
-	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, resource.ID); !errors.Is(err, ErrResourceNotFound) {
+	if _, _, err := env.svc.GetImage(ctx, env.teacher, course.ID, resource.ID, ""); !errors.Is(err, ErrResourceNotFound) {
 		t.Fatalf("expected ErrResourceNotFound after delete, got %v", err)
 	}
 	if _, err := env.store.Open(ctx, resource.ID); err == nil {

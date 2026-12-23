@@ -75,7 +75,17 @@ Environment:
   ATRIUM_PLUGINS_DIR          plugin directory (default plugins)
   ATRIUM_PLUGIN_DATA_DIR      plugin storage root (default plugin-data)
   ATRIUM_PLUGIN_TIMEOUT_MS    timeout per plugin call (default 3000)
-  ATRIUM_FILES_DIR            uploaded file storage directory (default data/files)
+  ATRIUM_FILES_DIR            local upload directory (default data/files)
+  ATRIUM_FILES_DRIVER         local or s3 (default local)
+  ATRIUM_S3_BUCKET            S3 bucket (required when driver is s3)
+  ATRIUM_S3_REGION            S3 region (default us-east-1)
+  ATRIUM_S3_ENDPOINT          custom S3 endpoint (MinIO, R2, etc.)
+  ATRIUM_S3_PREFIX            S3 object key prefix (default atrium)
+  ATRIUM_S3_ACCESS_KEY_ID     S3 access key id (optional)
+  ATRIUM_S3_SECRET_ACCESS_KEY S3 secret access key (optional)
+  ATRIUM_S3_PATH_STYLE        true for path-style S3 endpoints
+  ATRIUM_IMAGE_MAX_DIMENSION  resized image max dimension (default 1600)
+  ATRIUM_IMAGE_THUMBNAIL_DIMENSION thumbnail max dimension (default 320)
 `, version.Version)
 }
 

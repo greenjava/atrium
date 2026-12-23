@@ -317,9 +317,17 @@ paths:
         schema:
           type: string
     get:
-      summary: Download an image resource (enrolled users and course managers)
+      summary: Download an image resource variant (enrolled users and course managers)
       security:
         - cookieAuth: []
+      parameters:
+        - name: size
+          in: query
+          schema:
+            type: string
+            enum: [original, large, thumb]
+            default: large
+          description: large falls back to original and thumb falls back to original when missing
       responses:
         '200':
           description: Image bytes
@@ -1332,6 +1340,14 @@ components:
         file_name:
           type: string
         file_size:
+          type: integer
+        thumbnail_mime:
+          type: string
+        thumbnail_size:
+          type: integer
+        resized_mime:
+          type: string
+        resized_size:
           type: integer
         position:
           type: integer

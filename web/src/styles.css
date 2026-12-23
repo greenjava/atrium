@@ -549,11 +549,17 @@ a:focus-visible {
   word-break: break-all;
 }
 
-.resource-image {
-  display: block;
-  max-width: 100%;
-  height: auto;
+.resource-image-link {
+  display: inline-block;
   margin-top: 0.6rem;
+}
+
+.resource-thumbnail {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  width: auto;
+  height: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
 }

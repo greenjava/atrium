@@ -23,6 +23,16 @@ type Config struct {
 	PluginDataDir string
 	PluginTimeout time.Duration
 	FilesDir      string
+	FilesDriver   string
+	S3Bucket      string
+	S3Region      string
+	S3Endpoint    string
+	S3Prefix      string
+	S3AccessKeyID string
+	S3SecretKey   string
+	S3PathStyle   bool
+	ImageMaxDim   int
+	ImageThumbDim int
 }
 
 // Load builds a Config from the process environment.
@@ -39,6 +49,15 @@ func Load() (Config, error) {
 		PluginDataDir: env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
 		PluginTimeout: 3 * time.Second,
 		FilesDir:      env("ATRIUM_FILES_DIR", "data/files"),
+		FilesDriver:   strings.ToLower(env("ATRIUM_FILES_DRIVER", "local")),
+		S3Bucket:      os.Getenv("ATRIUM_S3_BUCKET"),
+		S3Region:      env("ATRIUM_S3_REGION", "us-east-1"),
+		S3Endpoint:    os.Getenv("ATRIUM_S3_ENDPOINT"),
+		S3Prefix:      env("ATRIUM_S3_PREFIX", "atrium"),
+		S3AccessKeyID: os.Getenv("ATRIUM_S3_ACCESS_KEY_ID"),
+		S3SecretKey:   os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
+		ImageMaxDim:   1600,
+		ImageThumbDim: 320,
 	}
 
 	if raw := os.Getenv("ATRIUM_BCRYPT_COST"); raw != "" {
@@ -81,6 +100,29 @@ func Load() (Config, error) {
 		cfg.PluginTimeout = time.Duration(ms) * time.Millisecond
 	}
 
+	if raw := os.Getenv("ATRIUM_S3_PATH_STYLE"); raw != "" {
+		pathStyle, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid ATRIUM_S3_PATH_STYLE: %w", err)
+		}
+		cfg.S3PathStyle = pathStyle
+	}
+
+	if raw := os.Getenv("ATRIUM_IMAGE_MAX_DIMENSION"); raw != "" {
+		dim, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid ATRIUM_IMAGE_MAX_DIMENSION: %w", err)
+		}
+		cfg.ImageMaxDim = dim
+	}
+	if raw := os.Getenv("ATRIUM_IMAGE_THUMBNAIL_DIMENSION"); raw != "" {
+		dim, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid ATRIUM_IMAGE_THUMBNAIL_DIMENSION: %w", err)
+		}
+		cfg.ImageThumbDim = dim
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -117,6 +159,27 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.FilesDir) == "" {
 		return fmt.Errorf("files directory must not be empty")
+	}
+	switch c.FilesDriver {
+	case "local":
+	case "s3":
+		if strings.TrimSpace(c.S3Bucket) == "" {
+			return fmt.Errorf("S3 bucket must not be empty when files driver is s3")
+		}
+		if strings.TrimSpace(c.S3Region) == "" {
+			return fmt.Errorf("S3 region must not be empty when files driver is s3")
+		}
+		if (c.S3AccessKeyID == "") != (c.S3SecretKey == "") {
+			return fmt.Errorf("S3 access key id and secret access key must both be set")
+		}
+	default:
+		return fmt.Errorf("unsupported files driver %q (want local or s3)", c.FilesDriver)
+	}
+	if c.ImageMaxDim < 100 || c.ImageMaxDim > 8000 {
+		return fmt.Errorf("image max dimension must be between 100 and 8000")
+	}
+	if c.ImageThumbDim < 32 || c.ImageThumbDim > 2000 {
+		return fmt.Errorf("image thumbnail dimension must be between 32 and 2000")
 	}
 	return nil
 }

@@ -101,18 +101,41 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		_ = db.Close()
 		return nil, err
 	}
-	fileStore, err := filestore.New(cfg.FilesDir)
-	if err != nil {
-		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
-		_ = db.Close()
-		return nil, err
+	var fileStore courses.FileStore
+	if cfg.FilesDriver == "s3" {
+		s3Store, err := filestore.NewS3(ctx, filestore.S3Options{
+			Bucket:          cfg.S3Bucket,
+			Region:          cfg.S3Region,
+			Endpoint:        cfg.S3Endpoint,
+			Prefix:          cfg.S3Prefix,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretKey,
+			PathStyle:       cfg.S3PathStyle,
+		})
+		if err != nil {
+			_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+			_ = db.Close()
+			return nil, err
+		}
+		fileStore = s3Store
+	} else {
+		localStore, err := filestore.New(cfg.FilesDir)
+		if err != nil {
+			_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+			_ = db.Close()
+			return nil, err
+		}
+		fileStore = localStore
 	}
 
 	orgsSvc := orgs.NewService(db)
 	auditSvc := audit.NewService(db)
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
-	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore)
+	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore, courses.ImageOptions{
+		MaxDimension:       cfg.ImageMaxDim,
+		ThumbnailDimension: cfg.ImageThumbDim,
+	})
 	announcementsSvc := announcements.NewService(db, coursesSvc, identitySvc, recorder)
 	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder)
 	quizzesSvc := quizzes.NewService(db, coursesSvc, identitySvc, recorder)

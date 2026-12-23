@@ -8,7 +8,7 @@ Two example WebAssembly plugins are provided. Each directory contains:
 
 | Plugin | Demonstrates |
 |---|---|
-| `study-tips` | Authenticated HTTP action with no capabilities (`GET /api/v1/plugins/study-tips/actions/tip?lang=fr`) |
+| `study-tips` | Authenticated HTTP action with no capabilities and a `default_locale` setting (`GET /api/v1/plugins/study-tips/actions/tip?lang=fr`) |
 | `course-journal` | Event subscriptions (`events`) and sandboxed per-plugin storage (`storage`) at `/data`, read back through the `summary` action |
 
 ## Install the examples locally
@@ -20,7 +20,8 @@ cp -r examples/plugins/study-tips examples/plugins/course-journal plugins/
 ./bin/atrium serve
 ```
 
-Plugins are scanned at startup; restart the server after adding or removing a
+Plugins are scanned at startup; click **Reload plugins** in the admin page or
+call `POST /api/v1/admin/plugins/reload` as an owner after adding or removing a
 plugin directory. The example plugins execute isolated from the host: no
 network, no filesystem beyond the plugin's own `plugin-data/<id>` directory
 mounted as `/data`.
@@ -83,9 +84,17 @@ Action input (`argv: plugin.wasm action tip`):
     "org_id": "org_default",
     "role": "owner"
   },
-  "config": {}
+  "config": {"default_locale": "en"}
 }
 ```
+
+The `config` object contains the manifest's read-only `config` defaults merged
+with editable settings values saved by an administrator over
+`/api/v1/admin/plugins/{id}/settings`. In `study-tips`, the `default_locale`
+select setting controls the language when neither `?lang` nor
+`Accept-Language` is provided. Manifest `settings` entries support `string`,
+`secret`, `boolean`, `number` and `select` types; secret values are stored in
+the database and injected into `config`, but are never returned by the API.
 
 For `POST` actions, `request.body` contains the parsed JSON request body. A
 plugin action must print a valid JSON value (object or array) to stdout;

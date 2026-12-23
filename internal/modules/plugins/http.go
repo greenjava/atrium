@@ -15,14 +15,14 @@ import (
 
 const maxActionBody = 1 << 20
 
-// Handler exposes plugin listing and action endpoints.
+// Handler exposes plugin listing, action and administration endpoints.
 type Handler struct {
-	runtime *plugin.Runtime
+	svc *Service
 }
 
 // NewHandler returns a plugins HTTP handler.
-func NewHandler(runtime *plugin.Runtime) *Handler {
-	return &Handler{runtime: runtime}
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
 }
 
 // RegisterRoutes registers plugin routes wrapped by mw.
@@ -30,10 +30,82 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("GET /api/v1/plugins", mw(http.HandlerFunc(h.list)))
 	mux.Handle("GET /api/v1/plugins/{id}/actions/{action}", mw(http.HandlerFunc(h.action)))
 	mux.Handle("POST /api/v1/plugins/{id}/actions/{action}", mw(http.HandlerFunc(h.action)))
+	mux.Handle("POST /api/v1/admin/plugins/reload", mw(http.HandlerFunc(h.reload)))
+	mux.Handle("GET /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.getSettings)))
+	mux.Handle("PUT /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.updateSettings)))
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	httpapi.JSON(w, http.StatusOK, map[string]any{"plugins": h.runtime.List()})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"plugins": h.svc.runtime.List()})
+}
+
+func (h *Handler) reload(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	plugins, err := h.svc.Reload(r.Context(), p)
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"plugins": plugins})
+}
+
+func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	view, err := h.svc.Settings(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, view)
+}
+
+func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	var in struct {
+		Values map[string]any `json:"values"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &in); err != nil {
+		if httpapi.IsTooLarge(err) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body is too large", nil)
+			return
+		}
+		httpapi.BadRequest(w, "invalid_json", "Request body must be a valid JSON object", nil)
+		return
+	}
+	view, err := h.svc.UpdateSettings(r.Context(), p, r.PathValue("id"), in.Values)
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, view)
+}
+
+func writeSettingsError(w http.ResponseWriter, err error) {
+	var validation *ValidationError
+	switch {
+	case errors.As(err, &validation):
+		httpapi.BadRequest(w, "validation_error", "Validation failed", validation.Fields)
+	case errors.Is(err, ErrForbidden):
+		httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
+	case errors.Is(err, ErrNotFound):
+		httpapi.NotFound(w, "plugin.not_found", "Plugin not found")
+	case errors.Is(err, ErrInvalidPlugin):
+		httpapi.BadRequest(w, "plugin.invalid", "Plugin is invalid and cannot be configured", nil)
+	default:
+		httpapi.Internal(w)
+	}
 }
 
 func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +143,7 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	output, err := h.runtime.InvokeAction(r.Context(), r.PathValue("id"), r.PathValue("action"), plugin.ActionRequest{
+	output, err := h.svc.runtime.InvokeAction(r.Context(), r.PathValue("id"), r.PathValue("action"), plugin.ActionRequest{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  query,

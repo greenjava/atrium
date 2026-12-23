@@ -56,13 +56,15 @@ type Options struct {
 
 // Runtime loads and executes WASM plugins in a sandboxed wazero runtime.
 type Runtime struct {
-	dir     string
-	dataDir string
-	timeout time.Duration
-	logger  *slog.Logger
-	wasm    wazero.Runtime
-	entries []*entry
-	loaded  map[string]*entry
+	dir      string
+	dataDir  string
+	timeout  time.Duration
+	logger   *slog.Logger
+	wasm     wazero.Runtime
+	mu       sync.RWMutex
+	entries  []*entry
+	loaded   map[string]*entry
+	settings map[string]map[string]any
 }
 
 type entry struct {
@@ -151,36 +153,48 @@ func Load(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 
 	rt := &Runtime{
-		dir:     opts.Dir,
-		dataDir: opts.DataDir,
-		timeout: opts.Timeout,
-		logger:  opts.Logger,
-		wasm:    wasmRuntime,
-		loaded:  map[string]*entry{},
+		dir:      opts.Dir,
+		dataDir:  opts.DataDir,
+		timeout:  opts.Timeout,
+		logger:   opts.Logger,
+		wasm:     wasmRuntime,
+		settings: map[string]map[string]any{},
 	}
 
-	dirEntries, err := os.ReadDir(opts.Dir)
+	entries, loaded, err := rt.scan(ctx)
+	if err != nil {
+		_ = wasmRuntime.Close(ctx)
+		return nil, err
+	}
+	rt.entries = entries
+	rt.loaded = loaded
+	return rt, nil
+}
+
+func (r *Runtime) scan(ctx context.Context) ([]*entry, map[string]*entry, error) {
+	entries := make([]*entry, 0)
+	loaded := map[string]*entry{}
+	dirEntries, err := os.ReadDir(r.dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return rt, nil
+			return entries, loaded, nil
 		}
-		_ = wasmRuntime.Close(ctx)
-		return nil, fmt.Errorf("plugin: read plugin directory: %w", err)
+		return nil, nil, fmt.Errorf("plugin: read plugin directory: %w", err)
 	}
 	for _, dirEntry := range dirEntries {
 		if !dirEntry.IsDir() {
 			continue
 		}
-		pluginDir := filepath.Join(opts.Dir, dirEntry.Name())
+		pluginDir := filepath.Join(r.dir, dirEntry.Name())
 		if info, err := os.Lstat(pluginDir); err != nil || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		rt.loadOne(ctx, dirEntry.Name(), pluginDir)
+		r.loadOne(ctx, &entries, loaded, dirEntry.Name(), pluginDir)
 	}
-	return rt, nil
+	return entries, loaded, nil
 }
 
-func (r *Runtime) loadOne(ctx context.Context, dirName, pluginDir string) {
+func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[string]*entry, dirName, pluginDir string) {
 	fail := func(id string, err error) {
 		if id == "" {
 			id = dirName
@@ -190,7 +204,7 @@ func (r *Runtime) loadOne(ctx context.Context, dirName, pluginDir string) {
 			Status:   StatusInvalid,
 			Error:    err.Error(),
 		}
-		r.entries = append(r.entries, &entry{info: info, dir: pluginDir})
+		*entries = append(*entries, &entry{info: info, dir: pluginDir})
 		r.logger.Warn("invalid plugin", "plugin", id, "error", err)
 	}
 
@@ -199,7 +213,7 @@ func (r *Runtime) loadOne(ctx context.Context, dirName, pluginDir string) {
 		fail(dirName, err)
 		return
 	}
-	if _, exists := r.loaded[manifest.ID]; exists {
+	if _, exists := loaded[manifest.ID]; exists {
 		fail(manifest.ID, errors.New("duplicate plugin id"))
 		return
 	}
@@ -241,17 +255,94 @@ func (r *Runtime) loadOne(ctx context.Context, dirName, pluginDir string) {
 		dataDir:  dataDir,
 		storage:  storage,
 	}
-	r.entries = append(r.entries, e)
-	r.loaded[manifest.ID] = e
+	*entries = append(*entries, e)
+	loaded[manifest.ID] = e
+}
+
+// Reload rescans the plugin directory, compiles newly discovered plugins and
+// swaps the active plugin set. Active settings overrides are preserved.
+func (r *Runtime) Reload(ctx context.Context) error {
+	entries, loaded, err := r.scan(ctx)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	oldEntries := r.entries
+	r.entries = entries
+	r.loaded = loaded
+	r.mu.Unlock()
+
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	for _, e := range oldEntries {
+		if e.compiled != nil {
+			_ = e.compiled.Close(closeCtx)
+		}
+	}
+	return nil
+}
+
+// SetSettings replaces the runtime overrides for a plugin. Defaults declared
+// in the manifest are applied when building the resolved config.
+func (r *Runtime) SetSettings(pluginID string, values map[string]any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(values) == 0 {
+		delete(r.settings, pluginID)
+		return
+	}
+	copied := make(map[string]any, len(values))
+	for key, value := range values {
+		copied[key] = value
+	}
+	r.settings[pluginID] = copied
 }
 
 // List returns information about all discovered plugins in stable order.
 func (r *Runtime) List() []Info {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Info, 0, len(r.entries))
 	for _, e := range r.entries {
 		out = append(out, e.info)
 	}
 	return out
+}
+
+// Get returns a discovered plugin's information by id.
+func (r *Runtime) Get(pluginID string) (Info, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if e, ok := r.loaded[pluginID]; ok {
+		return e.info, true
+	}
+	for _, e := range r.entries {
+		if e.info.ID == pluginID {
+			return e.info, true
+		}
+	}
+	return Info{}, false
+}
+
+func (r *Runtime) configLocked(e *entry) map[string]any {
+	size := len(e.info.Config) + len(e.info.Settings)
+	overrides := r.settings[e.info.ID]
+	cfg := make(map[string]any, size+len(overrides))
+	for key, value := range e.info.Config {
+		cfg[key] = value
+	}
+	for _, setting := range e.info.Settings {
+		if setting.Default != nil {
+			cfg[setting.Key] = setting.Default
+		}
+	}
+	for key, value := range overrides {
+		cfg[key] = value
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	return cfg
 }
 
 // Close releases the WebAssembly runtime.
@@ -261,6 +352,8 @@ func (r *Runtime) Close(ctx context.Context) error {
 
 // InvokeAction executes a declared plugin action and returns its JSON output.
 func (r *Runtime) InvokeAction(ctx context.Context, pluginID, action string, req ActionRequest) (json.RawMessage, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	e, ok := r.loaded[pluginID]
 	if !ok {
 		return nil, ErrNotFound
@@ -284,7 +377,7 @@ func (r *Runtime) InvokeAction(ctx context.Context, pluginID, action string, req
 			Body:   req.Body,
 		},
 		User:   req.User,
-		Config: e.info.Config,
+		Config: r.configLocked(e),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("plugin: encode action input: %w", err)
@@ -311,6 +404,8 @@ func validateActionOutput(trimmed []byte) (json.RawMessage, error) {
 // DispatchEvent sends a domain event to every subscribed plugin. Errors are
 // joined so callers can log them; one failing plugin does not block others.
 func (r *Runtime) DispatchEvent(ctx context.Context, event audit.Event) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	var errs []error
 	for _, e := range r.entries {
 		if e.info.Status != StatusLoaded || !hasEvent(e.info.Manifest, event.Action) {
@@ -327,7 +422,7 @@ func (r *Runtime) DispatchEvent(ctx context.Context, event audit.Event) error {
 				TargetID:   event.TargetID,
 				Data:       event.Metadata,
 			},
-			Config: e.info.Config,
+			Config: r.configLocked(e),
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("plugin %s: encode event: %w", e.info.ID, err))

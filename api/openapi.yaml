@@ -4023,6 +4023,85 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /admin/plugins/reload:
+    post:
+      summary: Rescan the plugin directory and swap the active plugin set (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '200':
+          description: Reloaded plugins
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plugins]
+                properties:
+                  plugins:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginInfo'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/plugins/{pluginId}/settings:
+    parameters:
+      - name: pluginId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Read plugin setting schema and effective non-secret values (owner)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Plugin settings view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PluginSettings'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Update plugin settings (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values]
+              properties:
+                values:
+                  type: object
+                  additionalProperties: true
+                  description: >-
+                    Setting values keyed by manifest setting key. Omitted
+                    non-secret values fall back to manifest defaults; omitted
+                    secret values keep their stored value and an empty string
+                    clears them.
+      responses:
+        '200':
+          description: Updated plugin settings view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PluginSettings'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     scimBearer:
@@ -4784,6 +4863,54 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AttemptAnswer'
+    PluginSettingOption:
+      type: object
+      required: [value, label]
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+    PluginSetting:
+      type: object
+      required: [key, label, type]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        type:
+          type: string
+          enum: [string, secret, boolean, number, select]
+        required:
+          type: boolean
+        default: {}
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/PluginSettingOption'
+        max_length:
+          type: integer
+    PluginSettings:
+      type: object
+      required: [plugin_id, schema, values]
+      properties:
+        plugin_id:
+          type: string
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/PluginSetting'
+        values:
+          type: object
+          additionalProperties: true
+        secrets_set:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: Secret setting keys with a stored value; secret values are never returned.
     PluginInfo:
       type: object
       required: [id, name, version, api_version, status]
@@ -4819,6 +4946,10 @@ components:
                 type: string
               description:
                 type: string
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PluginSetting'
         config:
           type: object
           additionalProperties: true

@@ -33,8 +33,8 @@ The first milestone implements the core platform:
 - a React + TypeScript single-page application embedded in the binary;
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
-- sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions and
-  event hooks, plus example plugins;
+- sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
+  event hooks, administrator settings and live reload, plus example plugins;
 - an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
@@ -102,7 +102,7 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_SESSION_TTL_HOURS` | `720` | Session lifetime |
 | `ATRIUM_COOKIE_SECURE` | `false` | Set `Secure` on the session cookie (enable behind HTTPS) |
 | `ATRIUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `ATRIUM_PLUGINS_DIR` | `plugins` | Directory scanned for WebAssembly plugins (restart to reload) |
+| `ATRIUM_PLUGINS_DIR` | `plugins` | Directory scanned for WebAssembly plugins (reload from admin UI/API or restart) |
 | `ATRIUM_PLUGIN_DATA_DIR` | `plugin-data` | Per-plugin persistent storage directory (`/data` in WASM) |
 | `ATRIUM_PLUGIN_TIMEOUT_MS` | `3000` | Timeout per plugin invocation |
 | `ATRIUM_FILES_DIR` | `data/files` | Local storage directory for uploaded image resources |
@@ -212,8 +212,9 @@ Traefik, nginx) in front for TLS and set `ATRIUM_COOKIE_SECURE=true`.
 ## Plugins (WebAssembly)
 
 Drop a plugin directory into `ATRIUM_PLUGINS_DIR` (default `plugins/`) and
-restart Atrium. Each plugin is a directory with a `plugin.json` manifest and a
-WASI WebAssembly binary:
+restart Atrium, or click **Reload plugins** in the admin page
+(`POST /api/v1/admin/plugins/reload`, owner only). Each plugin is a directory
+with a `plugin.json` manifest and a WASI WebAssembly binary:
 
 ```text
 plugins/
@@ -223,22 +224,37 @@ plugins/
 ```
 
 The manifest declares the plugin id, version, host API version, capabilities
-(`events`, `storage`), subscribed events and HTTP-invocable actions. Plugins
-run in a wazero sandbox: no network access, no filesystem except their own
-`plugin-data/<id>` directory mounted as `/data` when `storage` is granted, a
-64 MiB memory limit, a per-call timeout, bounded input/output and serialized
-per-plugin execution. Event plugins receive domain events such as
-`course.created`, `course.deleted` and `user.registered`. Authenticated users
-can invoke actions through:
+(`events`, `storage`), subscribed events, HTTP-invocable actions, a read-only
+`config` map and optional editable `settings` (`string`, `secret`, `boolean`,
+`number` or `select`, with label, description, default, required flag,
+options and max length). Plugins run in a wazero sandbox: no network access,
+no filesystem except their own `plugin-data/<id>` directory mounted as `/data`
+when `storage` is granted, a 64 MiB memory limit, a per-call timeout, bounded
+input/output and serialized per-plugin execution. Event plugins receive domain
+events such as `course.created`, `course.deleted` and `user.registered`.
+Authenticated users can invoke actions through:
 
 ```text
 GET|POST /api/v1/plugins/{id}/actions/{action}
 GET      /api/v1/plugins
 ```
 
-Invalid plugins are reported in `atrium plugins list` and `/api/v1/plugins`
-with status `invalid` and do not prevent the server from starting. Plugins are
-loaded at startup only (no hot reload). Two examples are provided in
+Owners manage settings and reload plugins through:
+
+```text
+GET      /api/v1/admin/plugins/{id}/settings
+PUT      /api/v1/admin/plugins/{id}/settings
+POST     /api/v1/admin/plugins/reload
+```
+
+Settings are stored in `plugin_settings` and merged over manifest defaults into
+the `config` object passed to actions and events. Secret values are never
+returned by the API (only `secrets_set` flags) and are excluded from audit
+metadata. Settings can be edited per plugin in the admin page. Invalid plugins
+are reported in `atrium plugins list` and `/api/v1/plugins` with status
+`invalid` and do not prevent the server from starting. Reload rescans the
+directory, compiles new plugins, unloads removed ones and preserves stored
+settings. Two examples are provided in
 [`examples/plugins/`](examples/plugins/README.md): `study-tips` (action only)
 and `course-journal` (events + storage). The invocation contract is documented
 in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
@@ -391,9 +407,11 @@ risk; they do not replace code review for security and business logic.
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
-- Plugins have no outbound network capability, no database access, no admin UI
-  or per-plugin settings form yet, and require a server restart to load or
-  unload. Only the `events` and `storage` capabilities exist in API v1.
+- Plugins have no outbound network capability, no database access, no signed
+  bundle verification and no WASM UI widgets yet. Only the `events` and
+  `storage` capabilities exist in API v1; plugin settings are instance-wide
+  (not per organization) and apply to actions and events. The admin page can
+  reload plugins and edit settings; no plugin action invocation UI is provided.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
 - Webhook subscriptions are organization-wide, target http(s) URLs, sign
@@ -449,8 +467,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: richer SCORM sequencing and plugin administration.
+Near term: signed plugin bundles and outbound HTTP capability with allowlists, or richer SCORM sequencing.
 
-Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
-capability with allowlists, WASM UI widgets, out-of-process plugins,
-PostgreSQL hardening, multi-tenant support, search, mobile PWA.
+Later: WASM UI widgets, out-of-process plugins, PostgreSQL hardening,
+multi-tenant support, search, mobile PWA.

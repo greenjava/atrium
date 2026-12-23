@@ -11,5 +11,21 @@
       "name": "tip",
       "description": "Return a study tip. Pass ?lang=en or ?lang=fr, or rely on Accept-Language."
     }
-  ]
+  ],
+  "settings": [
+    {
+      "key": "default_locale",
+      "label": "Default language",
+      "description": "Language used when neither ?lang nor Accept-Language selects one.",
+      "type": "select",
+      "default": "en",
+      "options": [
+        { "value": "en", "label": "English" },
+        { "value": "fr", "label": "Français" }
+      ]
+    }
+  ],
+  "config": {
+    "default_locale": "en"
+  }
 }

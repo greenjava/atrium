@@ -400,7 +400,14 @@
     "webhookDeliveries": "Recent deliveries",
     "webhookDeliveriesEmpty": "No deliveries yet.",
     "webhookAttempts": "Attempts",
-    "ltiJwksUrl": "Tool JWKS URL (for NRPS/AGS)"
+    "ltiJwksUrl": "Tool JWKS URL (for NRPS/AGS)",
+    "pluginsHint": "Configure installed WebAssembly plugins. File changes are picked up by clicking Reload.",
+    "pluginsReload": "Reload plugins",
+    "pluginSettings": "Settings",
+    "pluginSaveSettings": "Save settings",
+    "pluginSecretSet": "Stored — leave blank to keep",
+    "pluginSecretClear": "Clear stored value",
+    "pluginNumberInvalid": "Enter a valid number."
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -460,7 +467,9 @@
     "auth_saml_failed": "SAML authentication failed.",
     "lti_line_item_not_found": "LTI line item not found.",
     "lti_deep_link_not_found": "LTI content item not found.",
-    "lti_deep_link_invalid": "Invalid or expired LTI content selection."
+    "lti_deep_link_invalid": "Invalid or expired LTI content selection.",
+    "plugin_invalid": "Plugin is invalid and cannot be configured.",
+    "plugin_not_found": "Plugin not found."
   },
   "reports": {
     "open": "Reports",

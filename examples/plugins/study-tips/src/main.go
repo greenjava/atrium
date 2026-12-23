@@ -18,6 +18,7 @@ type input struct {
 		Method string            `json:"method"`
 		Query  map[string]string `json:"query"`
 	} `json:"request"`
+	Config map[string]any `json:"config"`
 }
 
 type output struct {
@@ -56,7 +57,12 @@ func main() {
 
 	lang := strings.ToLower(strings.TrimSpace(in.Request.Query["lang"]))
 	if lang == "" {
-		lang = strings.ToLower(in.Locale)
+		lang = strings.ToLower(strings.TrimSpace(in.Locale))
+	}
+	if lang == "" {
+		if configured, ok := in.Config["default_locale"].(string); ok {
+			lang = strings.ToLower(strings.TrimSpace(configured))
+		}
 	}
 	if strings.HasPrefix(lang, "fr") {
 		lang = "fr"

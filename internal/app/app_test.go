@@ -687,6 +687,98 @@ func TestPluginHTTPActionsAndEvents(t *testing.T) {
 	}
 }
 
+func TestPluginSettingsAdminAndReloadFlow(t *testing.T) {
+	server, application := newTestServerWithPlugins(t, "study-tips")
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+
+	settings := alice.get("/api/v1/admin/plugins/study-tips/settings")
+	expectStatus(t, settings, http.StatusOK)
+	if settings.data["plugin_id"] != "study-tips" {
+		t.Fatalf("unexpected settings response: %s", settings.raw)
+	}
+	schema, _ := settings.data["schema"].([]any)
+	if len(schema) != 1 {
+		t.Fatalf("unexpected settings schema: %s", settings.raw)
+	}
+	values, _ := settings.data["values"].(map[string]any)
+	if values["default_locale"] != "en" {
+		t.Fatalf("unexpected default settings: %s", settings.raw)
+	}
+	if resp := bob.get("/api/v1/admin/plugins/study-tips/settings"); resp.status != http.StatusForbidden {
+		t.Fatalf("student settings status = %d", resp.status)
+	}
+	anon := newTestClient(t, server.URL)
+	if resp := anon.get("/api/v1/admin/plugins/study-tips/settings"); resp.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous settings status = %d", resp.status)
+	}
+
+	updated := alice.put("/api/v1/admin/plugins/study-tips/settings", map[string]any{
+		"values": map[string]any{"default_locale": "fr"},
+	})
+	expectStatus(t, updated, http.StatusOK)
+	values, _ = updated.data["values"].(map[string]any)
+	if values["default_locale"] != "fr" {
+		t.Fatalf("settings not updated: %s", updated.raw)
+	}
+	tip := bob.get("/api/v1/plugins/study-tips/actions/tip")
+	expectStatus(t, tip, http.StatusOK)
+	if tip.data["locale"] != "fr" {
+		t.Fatalf("plugin did not use updated settings: %s", tip.raw)
+	}
+
+	invalid := alice.put("/api/v1/admin/plugins/study-tips/settings", map[string]any{
+		"values": map[string]any{"default_locale": "de", "unknown": 1},
+	})
+	expectStatus(t, invalid, http.StatusBadRequest)
+	if code := errorCode(t, invalid); code != "validation_error" {
+		t.Fatalf("unexpected validation code: %q", code)
+	}
+	fields := errorFields(t, invalid)
+	if fields["default_locale"] == nil || fields["unknown"] == nil {
+		t.Fatalf("missing validation fields: %s", invalid.raw)
+	}
+	if resp := alice.put("/api/v1/admin/plugins/missing/settings", map[string]any{"values": map[string]any{}}); resp.status != http.StatusNotFound {
+		t.Fatalf("missing plugin settings status = %d", resp.status)
+	}
+	if resp := bob.post("/api/v1/admin/plugins/reload", nil); resp.status != http.StatusForbidden {
+		t.Fatalf("student reload status = %d", resp.status)
+	}
+
+	// Reset to manifest defaults.
+	reset := alice.put("/api/v1/admin/plugins/study-tips/settings", map[string]any{"values": map[string]any{}})
+	expectStatus(t, reset, http.StatusOK)
+	values, _ = reset.data["values"].(map[string]any)
+	if values["default_locale"] != "en" {
+		t.Fatalf("settings not reset: %s", reset.raw)
+	}
+	if tip := bob.get("/api/v1/plugins/study-tips/actions/tip"); tip.data["locale"] != "en" {
+		t.Fatalf("plugin did not revert to defaults: %s", tip.raw)
+	}
+
+	// Add a plugin and reload without restarting the server.
+	copyDir(t, filepath.Join("..", "..", "examples", "plugins", "course-journal"),
+		filepath.Join(application.cfg.PluginsDir, "course-journal"))
+	reload := alice.post("/api/v1/admin/plugins/reload", nil)
+	expectStatus(t, reload, http.StatusOK)
+	plugins, _ := reload.data["plugins"].([]any)
+	if len(plugins) != 2 {
+		t.Fatalf("expected 2 plugins after reload: %s", reload.raw)
+	}
+	summary := alice.get("/api/v1/plugins/course-journal/actions/summary")
+	expectStatus(t, summary, http.StatusOK)
+}
+
 func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	server, _ := newTestServer(t)
 	alice := newTestClient(t, server.URL)

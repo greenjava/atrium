@@ -170,6 +170,75 @@ func TestEventDispatchStorageAndPersistence(t *testing.T) {
 	}
 }
 
+func TestSettingsConfigAndReload(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plugins")
+	copyExamplePlugin(t, "study-tips", filepath.Join(dir, "study-tips"))
+	rt, err := Load(context.Background(), Options{Dir: dir, DataDir: t.TempDir(), Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defer rt.Close(context.Background())
+	ctx := context.Background()
+
+	tipLocale := func() string {
+		t.Helper()
+		out, err := rt.InvokeAction(ctx, "study-tips", "tip", ActionRequest{})
+		if err != nil {
+			t.Fatalf("tip: %v", err)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			t.Fatal(err)
+		}
+		locale, _ := parsed["locale"].(string)
+		return locale
+	}
+	if got := tipLocale(); got != "en" {
+		t.Fatalf("default locale = %q", got)
+	}
+	rt.SetSettings("study-tips", map[string]any{"default_locale": "fr"})
+	if got := tipLocale(); got != "fr" {
+		t.Fatalf("configured locale = %q", got)
+	}
+
+	copyExamplePlugin(t, "course-journal", filepath.Join(dir, "course-journal"))
+	if err := rt.Reload(ctx); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	list := rt.List()
+	if len(list) != 2 || list[0].ID != "course-journal" || list[1].ID != "study-tips" {
+		t.Fatalf("unexpected plugins after reload: %+v", list)
+	}
+	if _, err := rt.InvokeAction(ctx, "course-journal", "summary", ActionRequest{}); err != nil {
+		t.Fatalf("newly loaded plugin action: %v", err)
+	}
+	if got := tipLocale(); got != "fr" {
+		t.Fatalf("settings lost after reload: %q", got)
+	}
+	if info, ok := rt.Get("study-tips"); !ok || info.Status != StatusLoaded {
+		t.Fatalf("Get study-tips: %+v ok=%v", info, ok)
+	}
+	if _, ok := rt.Get("missing"); ok {
+		t.Fatal("expected missing plugin not found")
+	}
+
+	if err := os.RemoveAll(filepath.Join(dir, "study-tips")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Reload(ctx); err != nil {
+		t.Fatalf("Reload after removal: %v", err)
+	}
+	if len(rt.List()) != 1 {
+		t.Fatalf("expected 1 plugin after removal: %+v", rt.List())
+	}
+	if _, err := rt.InvokeAction(ctx, "study-tips", "tip", ActionRequest{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after unload, got %v", err)
+	}
+	if _, err := rt.InvokeAction(ctx, "course-journal", "summary", ActionRequest{}); err != nil {
+		t.Fatalf("remaining plugin action: %v", err)
+	}
+}
+
 func TestInvalidPluginsAreReported(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugins")
 	copyExamplePlugin(t, "study-tips", filepath.Join(dir, "aa-study-tips"))

@@ -155,6 +155,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, files.Migrations()...)
 	migrations = append(migrations, completion.Migrations()...)
 	migrations = append(migrations, webhooks.Migrations()...)
+	migrations = append(migrations, pluginsmod.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -198,6 +199,12 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	}
 
 	auditSvc := audit.NewService(db)
+	pluginsSvc := pluginsmod.NewService(db, pluginRuntime, auditSvc)
+	if err := pluginsSvc.Load(ctx); err != nil {
+		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+		_ = db.Close()
+		return nil, err
+	}
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	webhooksSvc := webhooks.NewService(db, recorder)
 	recorder.webhooks = webhooksSvc
@@ -299,7 +306,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	orgsHandler := orgs.NewHandler(orgsSvc, identitySvc, mailClient, cfg.PublicURL)
 	coursesHandler := courses.NewHandler(coursesSvc)
 	auditHandler := audit.NewHandler(auditSvc)
-	pluginsHandler := pluginsmod.NewHandler(pluginRuntime)
+	pluginsHandler := pluginsmod.NewHandler(pluginsSvc)
 	announcementsHandler := announcements.NewHandler(announcementsSvc)
 	assignmentsHandler := assignments.NewHandler(assignmentsSvc)
 	quizzesHandler := quizzes.NewHandler(quizzesSvc)

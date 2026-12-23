@@ -11,10 +11,12 @@ import {
   type OrgMember,
   type OrgRole,
   type PluginInfo,
+  type PluginSettings,
   type Webhook,
   type WebhookDelivery,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { PluginSettingsForm } from '../components/PluginSettingsForm';
 import { useI18n } from '../i18n';
 
 const AUDIT_PAGE_SIZE = 20;
@@ -32,6 +34,7 @@ export function AdminPage() {
   const [inviteRole, setInviteRole] = useState<OrgRole>('student');
   const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+  const [pluginSettings, setPluginSettings] = useState<Record<string, PluginSettings>>({});
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [jobs, setJobs] = useState<JobsResponse | null>(null);
   const [ltiTools, setLtiTools] = useState<LtiTool[] | null>(null);
@@ -84,6 +87,13 @@ export function AdminPage() {
       setCohorts(cohortData.cohorts);
       setAudit(auditData);
       setPlugins(pluginData.plugins);
+      const configurable = pluginData.plugins.filter(
+        (plugin) => plugin.status === 'loaded' && (plugin.settings?.length ?? 0) > 0,
+      );
+      const settingsViews = await Promise.all(
+        configurable.map((plugin) => api.getPluginSettings(plugin.id)),
+      );
+      setPluginSettings(Object.fromEntries(settingsViews.map((view) => [view.plugin_id, view])));
       setMeta(metaData);
       setHealth(healthData);
       setJobs(jobsData);
@@ -99,6 +109,19 @@ export function AdminPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const reloadPlugins = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.reloadPlugins();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const formatDate = (iso: string) => {
     if (!iso) return '';
@@ -950,31 +973,55 @@ export function AdminPage() {
       </section>
 
       <section className="card stack" aria-labelledby="admin-plugins-heading">
-        <h2 id="admin-plugins-heading">{t('admin.plugins')}</h2>
+        <div className="assignment-head">
+          <h2 id="admin-plugins-heading">{t('admin.plugins')}</h2>
+          <button className="btn" type="button" onClick={reloadPlugins} disabled={busy}>
+            {t('admin.pluginsReload')}
+          </button>
+        </div>
+        <p className="muted">{t('admin.pluginsHint')}</p>
         {plugins !== null && plugins.length === 0 && (
           <p className="muted">{t('admin.pluginsEmpty')}</p>
         )}
-        {(plugins ?? []).map((plugin) => (
-          <article key={plugin.id} className="resource-item">
-            <div className="assignment-head">
-              <div>
-                <strong>{plugin.name}</strong>{' '}
-                <span className="muted">
-                  {plugin.id} · {plugin.version}
+        {(plugins ?? []).map((plugin) => {
+          const settings = pluginSettings[plugin.id];
+          return (
+            <article key={plugin.id} className="resource-item">
+              <div className="assignment-head">
+                <div>
+                  <strong>{plugin.name}</strong>{' '}
+                  <span className="muted">
+                    {plugin.id} · {plugin.version}
+                  </span>
+                  {plugin.description && <p className="muted">{plugin.description}</p>}
+                </div>
+                <span className={plugin.status === 'loaded' ? 'badge badge-accent' : 'badge'}>
+                  {t('admin.status')}: {plugin.status}
                 </span>
-                {plugin.description && <p className="muted">{plugin.description}</p>}
               </div>
-              <span className={plugin.status === 'loaded' ? 'badge badge-accent' : 'badge'}>
-                {t('admin.status')}: {plugin.status}
-              </span>
-            </div>
-            {plugin.error && <p className="alert alert-error">{plugin.error}</p>}
-            <p className="metadata">
-              {t('admin.events')}: {(plugin.events ?? []).join(', ') || '—'} · {t('admin.actions')}:{' '}
-              {(plugin.actions ?? []).map((action) => action.name).join(', ') || '—'}
-            </p>
-          </article>
-        ))}
+              {plugin.error && <p className="alert alert-error">{plugin.error}</p>}
+              <p className="metadata">
+                {t('admin.events')}: {(plugin.events ?? []).join(', ') || '—'} ·{' '}
+                {t('admin.actions')}:{' '}
+                {(plugin.actions ?? []).map((action) => action.name).join(', ') || '—'}
+              </p>
+              {plugin.status === 'loaded' && settings && (
+                <details className="stack">
+                  <summary>{t('admin.pluginSettings')}</summary>
+                  <PluginSettingsForm
+                    settings={settings}
+                    onSaved={(updated) =>
+                      setPluginSettings((current) => ({
+                        ...current,
+                        [updated.plugin_id]: updated,
+                      }))
+                    }
+                  />
+                </details>
+              )}
+            </article>
+          );
+        })}
       </section>
     </div>
   );

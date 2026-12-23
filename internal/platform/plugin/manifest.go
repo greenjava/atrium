@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // SupportedAPIVersion is the plugin host ABI version implemented by Atrium.
@@ -20,12 +22,24 @@ const (
 	maxManifestBytes = 64 << 10
 	maxWasmBytes     = 32 << 20
 	maxEntrypointLen = 255
+	maxSettings      = 50
+	maxSettingLength = 10_000
+)
+
+// Supported setting types.
+const (
+	SettingTypeString  = "string"
+	SettingTypeSecret  = "secret"
+	SettingTypeBoolean = "boolean"
+	SettingTypeNumber  = "number"
+	SettingTypeSelect  = "select"
 )
 
 var (
-	pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-	actionPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-	eventPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`)
+	pluginIDPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	actionPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	eventPattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`)
+	settingKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 	allowedCapabilities = map[string]bool{
 		"events":  true,
@@ -39,6 +53,24 @@ type Action struct {
 	Description string `json:"description,omitempty"`
 }
 
+// SettingOption is a choice for a select setting.
+type SettingOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// Setting describes an editable administrator-managed plugin setting.
+type Setting struct {
+	Key         string          `json:"key"`
+	Label       string          `json:"label"`
+	Description string          `json:"description,omitempty"`
+	Type        string          `json:"type"`
+	Required    bool            `json:"required,omitempty"`
+	Default     any             `json:"default,omitempty"`
+	Options     []SettingOption `json:"options,omitempty"`
+	MaxLength   int             `json:"max_length,omitempty"`
+}
+
 // Manifest describes a plugin and the capabilities it requests.
 type Manifest struct {
 	ID           string         `json:"id"`
@@ -50,6 +82,7 @@ type Manifest struct {
 	Capabilities []string       `json:"capabilities,omitempty"`
 	Events       []string       `json:"events,omitempty"`
 	Actions      []Action       `json:"actions,omitempty"`
+	Settings     []Setting      `json:"settings,omitempty"`
 	Config       map[string]any `json:"config,omitempty"`
 }
 
@@ -158,8 +191,178 @@ func ValidateManifest(m Manifest, dir string) error {
 		}
 		seenActions[action.Name] = true
 	}
+	return validateSettings(m.Settings)
+}
+
+func validateSettings(settings []Setting) error {
+	if len(settings) > maxSettings {
+		return fmt.Errorf("too many settings (max %d)", maxSettings)
+	}
+	seen := map[string]bool{}
+	for _, setting := range settings {
+		if err := validateSetting(setting, seen); err != nil {
+			return err
+		}
+	}
 	return nil
 }
+
+func validateSetting(setting Setting, seen map[string]bool) error {
+	if !settingKeyPattern.MatchString(setting.Key) {
+		return fmt.Errorf("invalid setting key %q", setting.Key)
+	}
+	if seen[setting.Key] {
+		return fmt.Errorf("duplicate setting %q", setting.Key)
+	}
+	seen[setting.Key] = true
+	label := strings.TrimSpace(setting.Label)
+	if n := utf8.RuneCountInString(label); n < 1 || n > 100 {
+		return fmt.Errorf("setting %q label must be between 1 and 100 characters", setting.Key)
+	}
+	if utf8.RuneCountInString(setting.Description) > 300 {
+		return fmt.Errorf("setting %q description is too long", setting.Key)
+	}
+	switch setting.Type {
+	case SettingTypeString, SettingTypeSecret, SettingTypeBoolean, SettingTypeNumber:
+		if len(setting.Options) > 0 {
+			return fmt.Errorf("setting %q options are only allowed for select settings", setting.Key)
+		}
+	case SettingTypeSelect:
+		if err := validateSettingOptions(setting); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("setting %q has unsupported type %q", setting.Key, setting.Type)
+	}
+	if err := validateSettingMaxLength(setting); err != nil {
+		return err
+	}
+	return validateSettingDefault(setting)
+}
+
+func validateSettingMaxLength(setting Setting) error {
+	if setting.MaxLength == 0 {
+		return nil
+	}
+	if setting.Type != SettingTypeString && setting.Type != SettingTypeSecret {
+		return fmt.Errorf("setting %q max_length is only allowed for string and secret settings", setting.Key)
+	}
+	if setting.MaxLength < 1 || setting.MaxLength > maxSettingLength {
+		return fmt.Errorf("setting %q max_length must be between 1 and %d", setting.Key, maxSettingLength)
+	}
+	return nil
+}
+
+func validateSettingDefault(setting Setting) error {
+	if setting.Default == nil {
+		return nil
+	}
+	normalized, err := NormalizeSettingValue(setting, setting.Default)
+	if err != nil {
+		return fmt.Errorf("setting %q default %s", setting.Key, err.Error())
+	}
+	if setting.Required && isBlankSettingValue(normalized) {
+		return fmt.Errorf("setting %q required default must not be empty", setting.Key)
+	}
+	return nil
+}
+
+func validateSettingOptions(setting Setting) error {
+	if n := len(setting.Options); n < 1 || n > 50 {
+		return fmt.Errorf("setting %q select options must contain between 1 and 50 entries", setting.Key)
+	}
+	seen := map[string]bool{}
+	for _, option := range setting.Options {
+		if strings.TrimSpace(option.Value) == "" || utf8.RuneCountInString(option.Value) > 100 {
+			return fmt.Errorf("setting %q has an invalid option value", setting.Key)
+		}
+		if n := utf8.RuneCountInString(strings.TrimSpace(option.Label)); n < 1 || n > 100 {
+			return fmt.Errorf("setting %q option %q label must be between 1 and 100 characters", setting.Key, option.Value)
+		}
+		if seen[option.Value] {
+			return fmt.Errorf("setting %q has duplicate option %q", setting.Key, option.Value)
+		}
+		seen[option.Value] = true
+	}
+	return nil
+}
+
+// NormalizeSettingValue validates raw against the setting definition and
+// returns its canonical JSON-compatible value.
+func NormalizeSettingValue(setting Setting, raw any) (any, error) {
+	switch setting.Type {
+	case SettingTypeString, SettingTypeSecret:
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("must be a string")
+		}
+		maxLength := setting.MaxLength
+		if maxLength == 0 {
+			maxLength = 1000
+		}
+		if utf8.RuneCountInString(value) > maxLength {
+			return nil, fmt.Errorf("must be at most %d characters", maxLength)
+		}
+		return value, nil
+	case SettingTypeBoolean:
+		value, ok := raw.(bool)
+		if !ok {
+			return nil, errors.New("must be a boolean")
+		}
+		return value, nil
+	case SettingTypeNumber:
+		value, ok := numberValue(raw)
+		if !ok || math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, errors.New("must be a finite number")
+		}
+		return value, nil
+	case SettingTypeSelect:
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("must be a string")
+		}
+		for _, option := range setting.Options {
+			if option.Value == value {
+				return value, nil
+			}
+		}
+		return nil, errors.New("must be one of the declared options")
+	default:
+		return nil, fmt.Errorf("unsupported setting type %q", setting.Type)
+	}
+}
+
+func numberValue(raw any) (float64, bool) {
+	switch value := raw.(type) {
+	case float64:
+		return value, true
+	case float32:
+		return float64(value), true
+	case int:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	case json.Number:
+		parsed, err := value.Float64()
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func isBlankSettingValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	if text, ok := value.(string); ok {
+		return strings.TrimSpace(text) == ""
+	}
+	return false
+}
+
+// IsBlankSettingValue reports whether a normalized value is considered empty
+// for required-setting validation.
+func IsBlankSettingValue(value any) bool { return isBlankSettingValue(value) }
 
 func validateEntrypoint(entrypoint, dir string) error {
 	if entrypoint == "" || len(entrypoint) > maxEntrypointLen {

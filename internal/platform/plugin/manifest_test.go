@@ -52,6 +52,47 @@ func TestLoadManifestValid(t *testing.T) {
 	}
 }
 
+func TestLoadManifestSettings(t *testing.T) {
+	manifest := `{
+  "id": "settings-plugin",
+  "name": "Settings Plugin",
+  "version": "1.0.0",
+  "api_version": 1,
+  "settings": [
+    {"key": "greeting", "label": "Greeting", "type": "string", "required": true, "max_length": 40, "default": "hello"},
+    {"key": "api_key", "label": "API key", "type": "secret"},
+    {"key": "enabled", "label": "Enabled", "type": "boolean", "default": false},
+    {"key": "retries", "label": "Retries", "type": "number", "default": 3},
+    {"key": "mode", "label": "Mode", "type": "select", "default": "fast",
+     "options": [{"value": "fast", "label": "Fast"}, {"value": "safe", "label": "Safe"}]}
+  ]
+}`
+	dir := writeTestPlugin(t, map[string]string{"plugin.json": manifest, "plugin.wasm": "x"})
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	if len(m.Settings) != 5 || m.Settings[0].Key != "greeting" || m.Settings[4].Options[1].Value != "safe" {
+		t.Fatalf("unexpected settings: %+v", m.Settings)
+	}
+	// NormalizeSettingValue canonicalizes and validates values.
+	if normalized, err := NormalizeSettingValue(m.Settings[3], float64(5)); err != nil || normalized != float64(5) {
+		t.Fatalf("number normalize: %v %v", normalized, err)
+	}
+	if _, err := NormalizeSettingValue(m.Settings[3], "5"); err == nil {
+		t.Fatal("expected number type error")
+	}
+	if _, err := NormalizeSettingValue(m.Settings[0], strings.Repeat("a", 41)); err == nil {
+		t.Fatal("expected max_length error")
+	}
+	if _, err := NormalizeSettingValue(m.Settings[4], "slow"); err == nil {
+		t.Fatal("expected select option error")
+	}
+	if _, err := NormalizeSettingValue(m.Settings[2], "true"); err == nil {
+		t.Fatal("expected boolean type error")
+	}
+}
+
 func TestLoadManifestDefaultsEntrypoint(t *testing.T) {
 	dir := writeTestPlugin(t, map[string]string{
 		"plugin.json": `{"id":"p","name":"P","version":"1","api_version":1}`,
@@ -141,6 +182,66 @@ func TestLoadManifestRejectsInvalid(t *testing.T) {
 			"duplicate action",
 			`{"id":"p","name":"P","version":"1","api_version":1,"actions":[{"name":"a"},{"name":"a"}]}`,
 			"duplicate action",
+		},
+		{
+			"duplicate setting",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"string"},{"key":"a","label":"B","type":"string"}]}`,
+			"duplicate setting",
+		},
+		{
+			"bad setting key",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"Bad-Key","label":"A","type":"string"}]}`,
+			"invalid setting key",
+		},
+		{
+			"missing setting label",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"","type":"string"}]}`,
+			"label must be",
+		},
+		{
+			"unsupported setting type",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"object"}]}`,
+			"unsupported type",
+		},
+		{
+			"options on string setting",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"string","options":[{"value":"x","label":"X"}]}]}`,
+			"only allowed for select",
+		},
+		{
+			"select without options",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"select"}]}`,
+			"between 1 and 50",
+		},
+		{
+			"select duplicate option",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"select","options":[{"value":"x","label":"X"},{"value":"x","label":"Y"}]}]}`,
+			"duplicate option",
+		},
+		{
+			"invalid select default",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"select","default":"y","options":[{"value":"x","label":"X"}]}]}`,
+			"default must be one of",
+		},
+		{
+			"invalid number default",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"number","default":"many"}]}`,
+			"default must be a finite number",
+		},
+		{
+			"string default over max length",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"string","max_length":3,"default":"long"}]}`,
+			"at most 3 characters",
+		},
+		{
+			"max_length on boolean",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"boolean","max_length":3}]}`,
+			"only allowed for string",
+		},
+		{
+			"blank required default",
+			`{"id":"p","name":"P","version":"1","api_version":1,"settings":[{"key":"a","label":"A","type":"string","required":true,"default":"  "}]}`,
+			"required default must not be empty",
 		},
 		{
 			"traversal entrypoint",

@@ -295,6 +295,22 @@ export interface PluginAction {
   description?: string;
 }
 
+export interface PluginSettingOption {
+  value: string;
+  label: string;
+}
+
+export interface PluginSetting {
+  key: string;
+  label: string;
+  description?: string;
+  type: 'string' | 'secret' | 'boolean' | 'number' | 'select';
+  required?: boolean;
+  default?: unknown;
+  options?: PluginSettingOption[];
+  max_length?: number;
+}
+
 export interface PluginInfo {
   id: string;
   name: string;
@@ -305,8 +321,16 @@ export interface PluginInfo {
   capabilities?: string[];
   events?: string[];
   actions?: PluginAction[];
+  settings?: PluginSetting[];
   status: string;
   error?: string;
+}
+
+export interface PluginSettings {
+  plugin_id: string;
+  schema: PluginSetting[];
+  values: Record<string, unknown>;
+  secrets_set?: Record<string, boolean>;
 }
 
 export interface JobSchedule {
@@ -1200,6 +1224,14 @@ export const api = {
     request<{ deep_links: LtiDeepLink[] }>(`/courses/${courseId}/lti/deep-links`),
   adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
+  reloadPlugins: () =>
+    request<{ plugins: PluginInfo[] }>('/admin/plugins/reload', { method: 'POST' }),
+  getPluginSettings: (id: string) => request<PluginSettings>(`/admin/plugins/${id}/settings`),
+  updatePluginSettings: (id: string, values: Record<string, unknown>) =>
+    request<PluginSettings>(`/admin/plugins/${id}/settings`, {
+      method: 'PUT',
+      body: { values },
+    }),
   health: async (): Promise<{ status: string; version: string }> => {
     let response: Response;
     try {

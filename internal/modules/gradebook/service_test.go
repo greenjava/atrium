@@ -258,3 +258,147 @@ func TestManualGradeItemsLifecycleAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestWeightedCategories(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	manual, err := e.svc.CreateItem(ctx, e.teacher, "course1", CreateItemInput{Title: "Participation", MaxScore: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetGrade(ctx, e.teacher, manual.ManualID, "student", SetGradeInput{Grade: 8}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := e.svc.Get(ctx, e.teacher, "course1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Weighted || len(plain.Categories) != 0 {
+		t.Fatalf("expected unweighted gradebook: %+v", plain)
+	}
+	for _, row := range plain.Rows {
+		if row.UserID == "student" && row.Percentage != 80 {
+			t.Fatalf("unweighted percentage = %v", row.Percentage)
+		}
+	}
+
+	if _, err := e.svc.CreateCategory(ctx, e.student, "course1", CategoryInput{Title: "Tests", Weight: 40}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("student create category: expected forbidden, got %v", err)
+	}
+	tests, err := e.svc.CreateCategory(ctx, e.teacher, "course1", CategoryInput{Title: " Tests ", Weight: 40})
+	if err != nil {
+		t.Fatalf("CreateCategory tests: %v", err)
+	}
+	if tests.Title != "Tests" || tests.Weight != 40 || tests.Position != 1 {
+		t.Fatalf("unexpected category: %+v", tests)
+	}
+	participation, err := e.svc.CreateCategory(ctx, e.teacher, "course1", CategoryInput{Title: "Participation", Weight: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.CreateCategory(ctx, e.teacher, "course1", CategoryInput{Title: "Too heavy", Weight: 1}); err == nil {
+		t.Fatal("expected total weight validation error")
+	}
+	for _, tc := range []CategoryInput{{Title: "", Weight: 10}, {Title: "X", Weight: 0}, {Title: "X", Weight: 101}} {
+		if _, err := e.svc.CreateCategory(ctx, e.teacher, "course1", tc); err == nil {
+			t.Errorf("expected validation error for %+v", tc)
+		}
+	}
+
+	if _, err := e.svc.SetCategoryItems(ctx, e.teacher, tests.ID, SetCategoryItemsInput{
+		ItemKeys: []string{"assignment:a1", "quiz:q1", "assignment:a1"},
+	}); err != nil {
+		t.Fatalf("SetCategoryItems tests: %v", err)
+	}
+	if _, err := e.svc.SetCategoryItems(ctx, e.teacher, participation.ID, SetCategoryItemsInput{
+		ItemKeys: []string{manual.Key},
+	}); err != nil {
+		t.Fatalf("SetCategoryItems participation: %v", err)
+	}
+	if _, err := e.svc.SetCategoryItems(ctx, e.teacher, participation.ID, SetCategoryItemsInput{
+		ItemKeys: []string{"missing:item"},
+	}); err == nil {
+		t.Fatal("expected unknown item validation error")
+	}
+	if _, err := e.svc.SetCategoryItems(ctx, e.student, participation.ID, SetCategoryItemsInput{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+
+	book, err := e.svc.Get(ctx, e.teacher, "course1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !book.Weighted || len(book.Categories) != 2 {
+		t.Fatalf("unexpected weighted book: %+v", book)
+	}
+	rows := map[string]Row{}
+	for _, row := range book.Rows {
+		rows[row.UserID] = row
+	}
+	student := rows["student"]
+	if student.Percentage != 80 || student.CategoryPercentages[tests.ID] != 80 ||
+		student.CategoryPercentages[participation.ID] != 80 || student.TotalEarned != 28 {
+		t.Fatalf("unexpected weighted student row: %+v", student)
+	}
+	student2 := rows["student2"]
+	if student2.Percentage != 60 || len(student2.CategoryPercentages) != 1 ||
+		student2.CategoryPercentages[tests.ID] != 60 {
+		t.Fatalf("unexpected weighted student2 row: %+v", student2)
+	}
+	studentBook, err := e.svc.Get(ctx, e.student, "course1")
+	if err != nil || !studentBook.Weighted || studentBook.Rows[0].Percentage != 80 {
+		t.Fatalf("student weighted view: %+v err=%v", studentBook, err)
+	}
+
+	fifty := 50
+	if updated, err := e.svc.UpdateCategory(ctx, e.teacher, participation.ID, UpdateCategoryInput{Weight: &fifty}); err != nil || updated.Weight != 50 {
+		t.Fatalf("UpdateCategory participation: %+v err=%v", updated, err)
+	}
+	newWeight := 50
+	updated, err := e.svc.UpdateCategory(ctx, e.teacher, tests.ID, UpdateCategoryInput{Weight: &newWeight})
+	if err != nil || updated.Weight != 50 {
+		t.Fatalf("UpdateCategory: %+v err=%v", updated, err)
+	}
+	tooHigh := 51
+	if _, err := e.svc.UpdateCategory(ctx, e.teacher, tests.ID, UpdateCategoryInput{Weight: &tooHigh}); err == nil {
+		t.Fatal("expected total weight validation error on update")
+	}
+	if err := e.svc.DeleteCategory(ctx, e.teacher, participation.ID); err != nil {
+		t.Fatalf("DeleteCategory: %v", err)
+	}
+	if err := e.svc.DeleteCategory(ctx, e.teacher, participation.ID); !errors.Is(err, ErrCategoryNotFound) {
+		t.Fatalf("expected ErrCategoryNotFound, got %v", err)
+	}
+	// Deleting a manual item removes its category assignment.
+	manualCategory, err := e.svc.CreateCategory(ctx, e.teacher, "course1", CategoryInput{Title: "Manual", Weight: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetCategoryItems(ctx, e.teacher, manualCategory.ID, SetCategoryItemsInput{ItemKeys: []string{manual.Key}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.DeleteItem(ctx, e.teacher, manual.ManualID); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := e.svc.Get(ctx, e.teacher, "course1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cat := range reloaded.Categories {
+		if cat.ID == manualCategory.ID && len(cat.ItemKeys) != 0 {
+			t.Fatalf("deleted manual item should be detached: %+v", cat.ItemKeys)
+		}
+	}
+	actions := map[string]bool{}
+	for _, event := range e.recorder.events {
+		actions[event.Action] = true
+	}
+	for _, want := range []string{
+		"gradebook.category.created", "gradebook.category.updated",
+		"gradebook.category.deleted", "gradebook.category.items.updated",
+	} {
+		if !actions[want] {
+			t.Errorf("missing audit event %q", want)
+		}
+	}
+}

@@ -26,6 +26,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("PATCH /api/v1/gradebook/items/{id}", mw(http.HandlerFunc(h.updateItem)))
 	mux.Handle("DELETE /api/v1/gradebook/items/{id}", mw(http.HandlerFunc(h.deleteItem)))
 	mux.Handle("PUT /api/v1/gradebook/items/{id}/grades/{userID}", mw(http.HandlerFunc(h.setGrade)))
+	mux.Handle("POST /api/v1/courses/{courseId}/gradebook/categories", mw(http.HandlerFunc(h.createCategory)))
+	mux.Handle("PATCH /api/v1/gradebook/categories/{id}", mw(http.HandlerFunc(h.updateCategory)))
+	mux.Handle("DELETE /api/v1/gradebook/categories/{id}", mw(http.HandlerFunc(h.deleteCategory)))
+	mux.Handle("PUT /api/v1/gradebook/categories/{id}/items", mw(http.HandlerFunc(h.setCategoryItems)))
 }
 
 func (h *Handler) principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
@@ -124,6 +128,69 @@ func (h *Handler) setGrade(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusOK, grade)
 }
 
+func (h *Handler) createCategory(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in CategoryInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	category, err := h.svc.CreateCategory(r.Context(), p, r.PathValue("courseId"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, category)
+}
+
+func (h *Handler) updateCategory(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in UpdateCategoryInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	category, err := h.svc.UpdateCategory(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, category)
+}
+
+func (h *Handler) deleteCategory(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteCategory(r.Context(), p, r.PathValue("id")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) setCategoryItems(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in SetCategoryItemsInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	category, err := h.svc.SetCategoryItems(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, category)
+}
+
 func writeServiceError(w http.ResponseWriter, err error) {
 	var validation *ValidationError
 	switch {
@@ -137,6 +204,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.NotFound(w, "grade_item.not_found", "Grade item not found")
 	case errors.Is(err, ErrStudentNotFound):
 		httpapi.NotFound(w, "student.not_found", "Student not found")
+	case errors.Is(err, ErrCategoryNotFound):
+		httpapi.NotFound(w, "grade_category.not_found", "Gradebook category not found")
 	default:
 		httpapi.Internal(w)
 	}

@@ -2470,4 +2470,101 @@ func TestNotificationsFlow(t *testing.T) {
 	_ = mailCount
 }
 
+func TestWeightedGradebookCategoriesFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Weighted"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobID, _ := bob.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Lab", "max_score": 20})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	expectStatus(t, bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "done"}), http.StatusOK)
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 15, "feedback": "",
+	}), http.StatusOK)
+	manual := alice.post("/api/v1/courses/"+courseID+"/gradebook/items", map[string]any{"title": "Participation", "max_score": 10})
+	expectStatus(t, manual, http.StatusCreated)
+	manualID, _ := manual.data["manual_id"].(string)
+	expectStatus(t, alice.put("/api/v1/gradebook/items/"+manualID+"/grades/"+bobID, map[string]any{
+		"grade": 8, "feedback": "",
+	}), http.StatusOK)
+
+	book := alice.get("/api/v1/courses/" + courseID + "/gradebook")
+	expectStatus(t, book, http.StatusOK)
+	if book.data["weighted"] != false {
+		t.Fatalf("expected unweighted gradebook: %s", book.raw)
+	}
+	rows, _ := book.data["rows"].([]any)
+	if rows[0].(map[string]any)["percentage"] != float64(76.67) {
+		t.Fatalf("unexpected unweighted percentage: %s", book.raw)
+	}
+
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/gradebook/categories", map[string]any{
+		"title": "No", "weight": 10,
+	}), http.StatusForbidden)
+	cat1 := alice.post("/api/v1/courses/"+courseID+"/gradebook/categories", map[string]any{"title": "Tests", "weight": 50})
+	expectStatus(t, cat1, http.StatusCreated)
+	cat1ID, _ := cat1.data["id"].(string)
+	cat2 := alice.post("/api/v1/courses/"+courseID+"/gradebook/categories", map[string]any{"title": "Participation", "weight": 50})
+	expectStatus(t, cat2, http.StatusCreated)
+	cat2ID, _ := cat2.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/gradebook/categories", map[string]any{
+		"title": "Too much", "weight": 1,
+	}), http.StatusBadRequest)
+	expectStatus(t, alice.put("/api/v1/gradebook/categories/"+cat1ID+"/items", map[string]any{
+		"item_keys": []string{"assignment:" + assignmentID},
+	}), http.StatusOK)
+	expectStatus(t, alice.put("/api/v1/gradebook/categories/"+cat2ID+"/items", map[string]any{
+		"item_keys": []string{"manual:" + manualID},
+	}), http.StatusOK)
+
+	weighted := alice.get("/api/v1/courses/" + courseID + "/gradebook")
+	expectStatus(t, weighted, http.StatusOK)
+	if weighted.data["weighted"] != true {
+		t.Fatalf("expected weighted gradebook: %s", weighted.raw)
+	}
+	weightedRows, _ := weighted.data["rows"].([]any)
+	bobRow := weightedRows[0].(map[string]any)
+	if bobRow["percentage"] != float64(77.5) || bobRow["total_earned"] != float64(23) ||
+		bobRow["total_max"] != float64(30) {
+		t.Fatalf("unexpected weighted row: %s", weighted.raw)
+	}
+	if cats, _ := weighted.data["categories"].([]any); len(cats) != 2 {
+		t.Fatalf("expected 2 categories: %s", weighted.raw)
+	}
+	bobBook := bob.get("/api/v1/courses/" + courseID + "/gradebook")
+	expectStatus(t, bobBook, http.StatusOK)
+	if bobBook.data["weighted"] != true || bobBook.data["rows"].([]any)[0].(map[string]any)["percentage"] != float64(77.5) {
+		t.Fatalf("unexpected student weighted view: %s", bobBook.raw)
+	}
+	report := alice.get("/api/v1/courses/" + courseID + "/report")
+	expectStatus(t, report, http.StatusOK)
+	reportStudent := report.data["students"].([]any)[0].(map[string]any)
+	if reportStudent["percentage"] != float64(77.5) {
+		t.Fatalf("report should use weighted percentage: %s", report.raw)
+	}
+	expectStatus(t, alice.patch("/api/v1/gradebook/categories/"+cat1ID, map[string]any{"weight": 60}), http.StatusBadRequest)
+	expectStatus(t, alice.delete("/api/v1/gradebook/categories/"+cat2ID), http.StatusNoContent)
+	expectStatus(t, bob.delete("/api/v1/gradebook/categories/"+cat1ID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/gradebook/categories/"+cat1ID), http.StatusNoContent)
+}
+
 func ptr(s string) *string { return &s }

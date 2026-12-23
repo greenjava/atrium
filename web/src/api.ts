@@ -340,6 +340,17 @@ export interface GradeItem {
   manual_id?: string;
 }
 
+export interface GradeCategory {
+  id: string;
+  course_id: string;
+  title: string;
+  weight: number;
+  position: number;
+  item_keys: string[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface GradeRow {
   user_id: string;
   email: string;
@@ -348,11 +359,15 @@ export interface GradeRow {
   feedbacks?: Record<string, string>;
   total_earned: number;
   total_max: number;
+  percentage: number;
+  category_percentages?: Record<string, number>;
 }
 
 export interface Gradebook {
   course_id: string;
   can_manage: boolean;
+  weighted: boolean;
+  categories: GradeCategory[];
   items: GradeItem[];
   rows: GradeRow[];
 }
@@ -863,6 +878,20 @@ export const api = {
     request<GradeItem>(`/gradebook/items/${itemId}`, { method: 'PATCH', body: input }),
   deleteGradeItem: (itemId: string) =>
     request<void>(`/gradebook/items/${itemId}`, { method: 'DELETE' }),
+  createGradeCategory: (courseId: string, input: { title: string; weight: number }) =>
+    request<GradeCategory>(`/courses/${courseId}/gradebook/categories`, {
+      method: 'POST',
+      body: input,
+    }),
+  updateGradeCategory: (id: string, input: { title?: string; weight?: number }) =>
+    request<GradeCategory>(`/gradebook/categories/${id}`, { method: 'PATCH', body: input }),
+  deleteGradeCategory: (id: string) =>
+    request<void>(`/gradebook/categories/${id}`, { method: 'DELETE' }),
+  setGradeCategoryItems: (id: string, itemKeys: string[]) =>
+    request<GradeCategory>(`/gradebook/categories/${id}/items`, {
+      method: 'PUT',
+      body: { item_keys: itemKeys },
+    }),
   setManualGrade: (itemId: string, userId: string, input: { grade: number; feedback: string }) =>
     request<ManualGrade>(`/gradebook/items/${itemId}/grades/${userId}`, {
       method: 'PUT',

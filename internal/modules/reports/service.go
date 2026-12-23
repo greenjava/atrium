@@ -46,6 +46,7 @@ type StudentData struct {
 	Email       string
 	DisplayName string
 	Scores      map[string]int
+	Percentage  *float64
 }
 
 // AssignmentData is raw assignment report data.
@@ -207,7 +208,11 @@ func (s *Service) CourseReport(ctx context.Context, p auth.Principal, courseID s
 			row.Scores[key] = score
 			row.TotalEarned += score
 		}
-		if totalMax > 0 {
+		if student.Percentage != nil {
+			row.Percentage = round2(*student.Percentage)
+			percentSum += row.Percentage
+			percentCount++
+		} else if totalMax > 0 {
 			row.Percentage = round2(float64(row.TotalEarned) * 100 / float64(totalMax))
 			percentSum += row.Percentage
 			percentCount++

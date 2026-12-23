@@ -12,7 +12,7 @@ The first milestone implements the core platform:
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
-- a course gradebook aggregating assignment grades, best quiz scores and manual grade items;
+- a course gradebook aggregating assignment grades, best quiz scores and manual grade items, with optional weighted categories;
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - cohorts, course groups and bulk cohort enrolment for simplified registration;
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
@@ -394,16 +394,17 @@ risk; they do not replace code review for security and business logic.
 - Assignment file submissions accept common document/image/archive extensions
   up to 10 MiB, with at most 5 files per submission; files are served as
   authenticated attachments and cleaned up with the assignment (or when its
-  course is deleted). Gradebook totals are simple point sums of items with a
-  recorded grade; weighted categories, formulas and manual feedback editing UI
-  are not implemented yet (feedback exists in the API and can be managed).
+  course is deleted). Gradebook totals use simple point sums by default or normalized weighted
+  categories when categories are defined (weights total at most 100; unassigned
+  items are excluded from the weighted percentage). Formulas and manual
+  feedback editing UI are not implemented yet (feedback exists in the API and
+  can be managed).
 
 ## Roadmap
 
 Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing, question
-attachments, weighted gradebook categories, notifications, general file
-uploads, group-restricted activities/groupings, course completion, SAML and
-SCIM.
+attachments, general file uploads, group-restricted activities/groupings,
+course completion, SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

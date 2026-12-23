@@ -294,7 +294,16 @@
     "deleteItemConfirm": "Supprimer cet élément de notation manuel et ses notes ?",
     "score": "Note",
     "feedback": "Commentaire",
-    "outOf": "{score}/{max}"
+    "outOf": "{score}/{max}",
+    "categories": "Catégories pondérées",
+    "categoriesHint": "Associez les éléments de notation à des catégories pondérées. Les poids des catégories actives sont normalisés ; les éléments non associés ne comptent pas dans le pourcentage pondéré.",
+    "noCategories": "Aucune catégorie pour le moment.",
+    "categoryTitle": "Titre de la catégorie",
+    "categoryWeight": "Poids (%)",
+    "addCategory": "Ajouter la catégorie",
+    "saveCategoryItems": "Enregistrer les éléments",
+    "deleteCategoryConfirm": "Supprimer cette catégorie ? Les éléments ne seront plus associés.",
+    "weightedPercentage": "{percentage} %"
   },
   "admin": {
     "title": "Administration",
@@ -420,7 +429,8 @@
     "scorm_content_not_found": "Contenu SCORM introuvable.",
     "scorm_invalid_package": "Paquet SCORM invalide.",
     "lti_tool_not_found": "Outil LTI introuvable.",
-    "notification_not_found": "Notification introuvable."
+    "notification_not_found": "Notification introuvable.",
+    "grade_category_not_found": "Catégorie du carnet de notes introuvable."
   },
   "reports": {
     "open": "Rapports",

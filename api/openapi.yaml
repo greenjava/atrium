@@ -1747,6 +1747,109 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/gradebook/categories:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Create a weighted gradebook category (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryInput'
+      responses:
+        '201':
+          description: Category created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeCategory'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /gradebook/categories/{categoryId}:
+    parameters:
+      - name: categoryId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update a gradebook category (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCategoryInput'
+      responses:
+        '200':
+          description: Updated category
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeCategory'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a gradebook category (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /gradebook/categories/{categoryId}/items:
+    parameters:
+      - name: categoryId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Assign gradebook items to a category (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCategoryItemsInput'
+      responses:
+        '200':
+          description: Updated category
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeCategory'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /audit/events:
     get:
       summary: List recent audit events (owner only)
@@ -3811,9 +3914,64 @@ components:
           type: boolean
         manual_id:
           type: string
+    GradeCategory:
+      type: object
+      required: [id, course_id, title, weight, position, item_keys, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 100
+        position:
+          type: integer
+        item_keys:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    CategoryInput:
+      type: object
+      required: [title, weight]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 100
+    UpdateCategoryInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 100
+    SetCategoryItemsInput:
+      type: object
+      required: [item_keys]
+      properties:
+        item_keys:
+          type: array
+          items:
+            type: string
     GradeRow:
       type: object
-      required: [user_id, email, display_name, scores, total_earned, total_max]
+      required: [user_id, email, display_name, scores, total_earned, total_max, percentage]
       properties:
         user_id:
           type: string
@@ -3833,14 +3991,26 @@ components:
           type: integer
         total_max:
           type: integer
+        percentage:
+          type: number
+        category_percentages:
+          type: object
+          additionalProperties:
+            type: number
     Gradebook:
       type: object
-      required: [course_id, can_manage, items, rows]
+      required: [course_id, can_manage, weighted, categories, items, rows]
       properties:
         course_id:
           type: string
         can_manage:
           type: boolean
+        weighted:
+          type: boolean
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradeCategory'
         items:
           type: array
           items:

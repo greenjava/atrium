@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { type ApiError, api, type CourseDetail, type Gradebook } from '../api';
+import { type ApiError, api, type CourseDetail, type Gradebook, type GradeCategory } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
 
@@ -15,6 +15,9 @@ export function GradebookPage() {
   const [title, setTitle] = useState('');
   const [maxScore, setMaxScore] = useState('20');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [categoryTitle, setCategoryTitle] = useState('');
+  const [categoryWeight, setCategoryWeight] = useState('20');
+  const [categoryDrafts, setCategoryDrafts] = useState<Record<string, string[]>>({});
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -23,6 +26,11 @@ export function GradebookPage() {
       setCourse(courseData);
       setBook(bookData);
       setDrafts({});
+      setCategoryDrafts(
+        Object.fromEntries(
+          bookData.categories.map((category) => [category.id, category.item_keys]),
+        ),
+      );
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -95,6 +103,67 @@ export function GradebookPage() {
     }
   };
 
+  const createCategory = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createGradeCategory(id, {
+        title: categoryTitle,
+        weight: Number(categoryWeight),
+      });
+      setCategoryTitle('');
+      setCategoryWeight('20');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteCategory = async (categoryId: string) => {
+    if (!window.confirm(t('gradebook.deleteCategoryConfirm'))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteGradeCategory(categoryId);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleCategoryItem = (categoryId: string, itemKey: string, checked: boolean) => {
+    setCategoryDrafts((current) => {
+      const keys = current[categoryId] ?? [];
+      return {
+        ...current,
+        [categoryId]: checked
+          ? keys.includes(itemKey)
+            ? keys
+            : [...keys, itemKey]
+          : keys.filter((key) => key !== itemKey),
+      };
+    });
+  };
+
+  const saveCategoryItems = async (category: GradeCategory) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setGradeCategoryItems(category.id, categoryDrafts[category.id] ?? []);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const itemTypeLabel = (type: string) => {
     if (type === 'manual') return t('gradebook.manual');
     if (type === 'assignment') return t('gradebook.assignment');
@@ -158,6 +227,91 @@ export function GradebookPage() {
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={busy}>
                 {t('gradebook.createItem')}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {book?.can_manage && (
+        <section className="card stack" aria-labelledby="gradebook-categories-heading">
+          <h2 id="gradebook-categories-heading">{t('gradebook.categories')}</h2>
+          <p className="hint">{t('gradebook.categoriesHint')}</p>
+          {(book.categories ?? []).length === 0 && (
+            <p className="muted">{t('gradebook.noCategories')}</p>
+          )}
+          {(book.categories ?? []).map((category) => (
+            <article key={category.id} className="resource-item stack">
+              <div className="assignment-head">
+                <div>
+                  <strong>{category.title}</strong>{' '}
+                  <span className="badge">{category.weight}%</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  disabled={busy}
+                  onClick={() => void deleteCategory(category.id)}
+                >
+                  {t('common.delete')}
+                </button>
+              </div>
+              <div className="stack">
+                {book.items.map((item) => {
+                  const keys = categoryDrafts[category.id] ?? [];
+                  return (
+                    <label key={item.key} className="checkbox-field">
+                      <input
+                        type="checkbox"
+                        checked={keys.includes(item.key)}
+                        onChange={(event) =>
+                          toggleCategoryItem(category.id, item.key, event.target.checked)
+                        }
+                      />
+                      <span>
+                        {item.title} ({itemTypeLabel(item.type)} · {item.max_score})
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn btn-small btn-primary"
+                  disabled={busy}
+                  onClick={() => void saveCategoryItems(category)}
+                >
+                  {t('gradebook.saveCategoryItems')}
+                </button>
+              </div>
+            </article>
+          ))}
+          <form className="form form-inline" onSubmit={createCategory}>
+            <label className="field">
+              <span>{t('gradebook.categoryTitle')}</span>
+              <input
+                required
+                maxLength={200}
+                value={categoryTitle}
+                onChange={(event) => setCategoryTitle(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>{t('gradebook.categoryWeight')}</span>
+              <input
+                required
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={categoryWeight}
+                onChange={(event) => setCategoryWeight(event.target.value)}
+              />
+            </label>
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {t('gradebook.addCategory')}
               </button>
             </div>
           </form>
@@ -238,9 +392,25 @@ export function GradebookPage() {
                       return <td key={item.key}>{score === undefined ? '—' : score}</td>;
                     })}
                     <td>
-                      {row.total_max > 0
-                        ? t('gradebook.outOf', { score: row.total_earned, max: row.total_max })
-                        : '—'}
+                      {book.weighted ? (
+                        <>
+                          <strong>
+                            {t('gradebook.weightedPercentage', { percentage: row.percentage })}
+                          </strong>
+                          <div className="muted">
+                            {row.total_max > 0
+                              ? t('gradebook.outOf', {
+                                  score: row.total_earned,
+                                  max: row.total_max,
+                                })
+                              : '—'}
+                          </div>
+                        </>
+                      ) : row.total_max > 0 ? (
+                        t('gradebook.outOf', { score: row.total_earned, max: row.total_max })
+                      ) : (
+                        '—'
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -286,7 +456,22 @@ export function GradebookPage() {
               </table>
             </div>
           )}
-          {studentRow && studentRow.total_max > 0 ? (
+          {studentRow && book.weighted ? (
+            <p>
+              <strong>{t('gradebook.total')}: </strong>
+              {t('gradebook.weightedPercentage', { percentage: studentRow.percentage })}{' '}
+              {studentRow.total_max > 0 && (
+                <span className="muted">
+                  (
+                  {t('gradebook.outOf', {
+                    score: studentRow.total_earned,
+                    max: studentRow.total_max,
+                  })}
+                  )
+                </span>
+              )}
+            </p>
+          ) : studentRow && studentRow.total_max > 0 ? (
             <p>
               <strong>{t('gradebook.total')}: </strong>
               {t('gradebook.outOf', {

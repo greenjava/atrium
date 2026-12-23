@@ -46,8 +46,10 @@ func (s courseReportSource) CourseData(ctx context.Context, p auth.Principal, co
 		data.Items = append(data.Items, reports.ItemColumn{Key: item.Key, Title: item.Title, MaxScore: item.MaxScore})
 	}
 	for _, row := range book.Rows {
+		percentage := row.Percentage
 		data.Students = append(data.Students, reports.StudentData{
 			UserID: row.UserID, Email: row.Email, DisplayName: row.DisplayName, Scores: row.Scores,
+			Percentage: &percentage,
 		})
 	}
 	for _, a := range assignmentList {

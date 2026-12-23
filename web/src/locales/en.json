@@ -294,7 +294,16 @@
     "deleteItemConfirm": "Delete this manual grade item and its grades?",
     "score": "Score",
     "feedback": "Feedback",
-    "outOf": "{score}/{max}"
+    "outOf": "{score}/{max}",
+    "categories": "Weighted categories",
+    "categoriesHint": "Assign grade items to weighted categories. Weights of active categories are normalized; unassigned items do not count in the weighted percentage.",
+    "noCategories": "No categories yet.",
+    "categoryTitle": "Category title",
+    "categoryWeight": "Weight (%)",
+    "addCategory": "Add category",
+    "saveCategoryItems": "Save items",
+    "deleteCategoryConfirm": "Delete this category? Items will become unassigned.",
+    "weightedPercentage": "{percentage}%"
   },
   "admin": {
     "title": "Administration",
@@ -420,7 +429,8 @@
     "scorm_content_not_found": "SCORM content not found.",
     "scorm_invalid_package": "Invalid SCORM package.",
     "lti_tool_not_found": "LTI tool not found.",
-    "notification_not_found": "Notification not found."
+    "notification_not_found": "Notification not found.",
+    "grade_category_not_found": "Gradebook category not found."
   },
   "reports": {
     "open": "Reports",

@@ -382,7 +382,23 @@
     "ltiInitiateUrl": "Initiate login URL",
     "ltiLaunchUrl": "Launch URL",
     "ltiCreate": "Register tool",
-    "ltiDeleteConfirm": "Delete this LTI tool registration?"
+    "ltiDeleteConfirm": "Delete this LTI tool registration?",
+    "webhooks": "Webhooks",
+    "webhooksHint": "Send signed HTTP callbacks for domain events. Use * for all events, exact names (course.created) or prefixes (assignment.*).",
+    "webhooksEmpty": "No webhooks configured.",
+    "webhookUrl": "Endpoint URL",
+    "webhookDescription": "Description",
+    "webhookEvents": "Events (comma-separated)",
+    "webhookCreate": "Add webhook",
+    "webhookSecret": "Signing secret (shown once)",
+    "webhookEnabled": "Enabled",
+    "webhookDisabled": "Disabled",
+    "enable": "Enable",
+    "disable": "Disable",
+    "webhookDeleteConfirm": "Delete this webhook?",
+    "webhookDeliveries": "Recent deliveries",
+    "webhookDeliveriesEmpty": "No deliveries yet.",
+    "webhookAttempts": "Attempts"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -437,7 +453,8 @@
     "notification_not_found": "Notification not found.",
     "grade_category_not_found": "Gradebook category not found.",
     "file_not_found": "File not found.",
-    "question_attachment_not_found": "Question attachment not found."
+    "question_attachment_not_found": "Question attachment not found.",
+    "webhook_not_found": "Webhook not found."
   },
   "reports": {
     "open": "Reports",

@@ -382,7 +382,23 @@
     "ltiInitiateUrl": "URL de connexion (initiate login)",
     "ltiLaunchUrl": "URL de lancement",
     "ltiCreate": "Enregistrer l’outil",
-    "ltiDeleteConfirm": "Supprimer cet outil LTI ?"
+    "ltiDeleteConfirm": "Supprimer cet outil LTI ?",
+    "webhooks": "Webhooks",
+    "webhooksHint": "Envoie des rappels HTTP signés pour les événements du domaine. Utilisez * pour tous, un nom exact (course.created) ou un préfixe (assignment.*).",
+    "webhooksEmpty": "Aucun webhook configuré.",
+    "webhookUrl": "URL du point de terminaison",
+    "webhookDescription": "Description",
+    "webhookEvents": "Événements (séparés par des virgules)",
+    "webhookCreate": "Ajouter le webhook",
+    "webhookSecret": "Secret de signature (affiché une seule fois)",
+    "webhookEnabled": "Activé",
+    "webhookDisabled": "Désactivé",
+    "enable": "Activer",
+    "disable": "Désactiver",
+    "webhookDeleteConfirm": "Supprimer ce webhook ?",
+    "webhookDeliveries": "Livraisons récentes",
+    "webhookDeliveriesEmpty": "Aucune livraison pour le moment.",
+    "webhookAttempts": "Tentatives"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -437,7 +453,8 @@
     "notification_not_found": "Notification introuvable.",
     "grade_category_not_found": "Catégorie du carnet de notes introuvable.",
     "file_not_found": "Fichier introuvable.",
-    "question_attachment_not_found": "Pièce jointe de la question introuvable."
+    "question_attachment_not_found": "Pièce jointe de la question introuvable.",
+    "webhook_not_found": "Webhook introuvable."
   },
   "reports": {
     "open": "Rapports",

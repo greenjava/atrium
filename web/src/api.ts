@@ -513,6 +513,32 @@ export interface CourseFile {
   can_manage: boolean;
 }
 
+export interface Webhook {
+  id: string;
+  org_id: string;
+  url: string;
+  secret?: string;
+  events: string[];
+  description: string;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  webhook_id: string;
+  event: string;
+  status: string;
+  attempts: number;
+  last_status: number;
+  last_error?: string;
+  created_at: string;
+  updated_at: string;
+  delivered_at?: string;
+}
+
 export interface AppNotification {
   id: string;
   org_id: string;
@@ -1009,6 +1035,16 @@ export const api = {
   listAuditEvents: (limit: number, offset: number) =>
     request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
   listAdminJobs: () => request<JobsResponse>('/admin/jobs?limit=50'),
+  listWebhooks: () => request<{ webhooks: Webhook[] }>('/admin/webhooks'),
+  createWebhook: (input: { url: string; description: string; events: string[] }) =>
+    request<Webhook>('/admin/webhooks', { method: 'POST', body: input }),
+  updateWebhook: (
+    id: string,
+    input: { enabled?: boolean; description?: string; events?: string[] },
+  ) => request<Webhook>(`/admin/webhooks/${id}`, { method: 'PATCH', body: input }),
+  deleteWebhook: (id: string) => request<void>(`/admin/webhooks/${id}`, { method: 'DELETE' }),
+  listWebhookDeliveries: (limit = 50) =>
+    request<{ deliveries: WebhookDelivery[] }>(`/admin/webhooks/deliveries?limit=${limit}`),
   listNotifications: (limit = 50) =>
     request<{ notifications: AppNotification[]; unread: number }>(`/notifications?limit=${limit}`),
   unreadNotificationCount: () => request<{ count: number }>('/notifications/unread-count'),

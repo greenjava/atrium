@@ -25,6 +25,7 @@ The first milestone implements the core platform:
   notifications and hourly due-date reminders with deduplication;
 - course completion criteria (assignments, quizzes, minimum grade) with progress
   tracking, persistent completion timestamps and completion notifications;
+- signed outbound webhooks for domain events with filters, retries and delivery log;
 - versioned backups of the database and stored files, owner backup download and
   safe CLI restore with automatic pre-restore snapshot;
 - persistent background jobs with schedules, retries, recovery and automatic backups;
@@ -182,8 +183,8 @@ Atrium version first.
 A persistent job runner is started with the server. Default scheduled jobs
 clean expired sessions/reset tokens/MFA challenges hourly, expired invitations
 daily, job history monthly (90-day retention), send hour-bounded due-date
-reminders hourly and create automatic backups in `ATRIUM_BACKUP_DIR` every
-24 hours. One-shot jobs can be enqueued with retry
+reminders hourly, process due webhook deliveries every minute and create
+automatic backups in `ATRIUM_BACKUP_DIR` every 24 hours. One-shot jobs can be enqueued with retry
 backoff (1, 2, 4… minutes, max 3 attempts), panics are trapped, interrupted
 jobs are recovered after restart and executions are recorded in `job_runs`.
 Use `atrium jobs list` or the administration page to inspect schedules/runs,
@@ -303,6 +304,7 @@ internal/modules
   notifications       in-app notifications, email preferences and reminders
   completion          course completion criteria and student progress
   scim                SCIM 2.0 user and group provisioning
+  webhooks            signed domain-event webhooks and delivery log
   jobs                persistent background jobs and schedules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
@@ -380,6 +382,10 @@ risk; they do not replace code review for security and business logic.
   unload. Only the `events` and `storage` capabilities exist in API v1.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- Webhook subscriptions are organization-wide, target http(s) URLs, sign
+  payloads with `X-Atrium-Signature: sha256=...`, retry up to 5 attempts with
+  backoff and keep a delivery log; per-webhook filtering beyond event patterns
+  and secret rotation UI are not implemented yet.
 - SCIM 2.0 provisioning supports `/scim/v2/Users` and `/scim/v2/Groups`
   (basic `eq` filters, pagination, PATCH/PUT/DELETE; DELETE deactivates/revokes
   sessions; groups map to organization cohorts). ServiceProviderConfig, bulk,
@@ -425,5 +431,5 @@ risk; they do not replace code review for security and business logic.
 Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing and SAML.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
-capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,
+capability with allowlists, WASM UI widgets, out-of-process plugins,
 PostgreSQL hardening, multi-tenant support, search, mobile PWA.

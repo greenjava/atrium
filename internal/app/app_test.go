@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -18,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -338,7 +342,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion", "scim"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion", "scim", "webhooks"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -3123,6 +3127,116 @@ func TestSCIMProvisioningFlow(t *testing.T) {
 	}
 	if status, body, _ := scimReq(http.MethodGet, "/scim/v2/Users/"+bobID, token, nil); status != http.StatusOK || body["active"] != false {
 		t.Fatalf("deleted user should be inactive: %d %+v", status, body)
+	}
+}
+
+func TestWebhooksFlow(t *testing.T) {
+	server, application := newTestServer(t)
+	type receivedHook struct {
+		event, delivery, signature string
+		body                       []byte
+	}
+	var mu sync.Mutex
+	var received []receivedHook
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		received = append(received, receivedHook{
+			event: r.Header.Get("X-Atrium-Event"), delivery: r.Header.Get("X-Atrium-Delivery"),
+			signature: r.Header.Get("X-Atrium-Signature"), body: body,
+		})
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+
+	expectStatus(t, bob.get("/api/v1/admin/webhooks"), http.StatusForbidden)
+	expectStatus(t, alice.post("/api/v1/admin/webhooks", map[string]any{
+		"url": "ftp://invalid", "events": []string{"*"},
+	}), http.StatusBadRequest)
+	created := alice.post("/api/v1/admin/webhooks", map[string]any{
+		"url": receiver.URL, "description": "Integration hook",
+		"events": []string{"course.created", "assignment.created"},
+	})
+	expectStatus(t, created, http.StatusCreated)
+	webhookID, _ := created.data["id"].(string)
+	secret, _ := created.data["secret"].(string)
+	if webhookID == "" || secret == "" {
+		t.Fatalf("missing webhook id/secret: %s", created.raw)
+	}
+	list := alice.get("/api/v1/admin/webhooks")
+	expectStatus(t, list, http.StatusOK)
+	if strings.Contains(string(list.raw), secret) {
+		t.Fatalf("list must not expose secret: %s", list.raw)
+	}
+	if hooks, _ := list.data["webhooks"].([]any); len(hooks) != 1 {
+		t.Fatalf("unexpected webhook list: %s", list.raw)
+	}
+
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Hooked Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	if _, err := application.Jobs.Enqueue(context.Background(), "webhooks.deliver", nil, time.Time{}); err != nil {
+		t.Fatalf("enqueue webhook job: %v", err)
+	}
+	if processed, err := application.Jobs.RunDue(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("run webhook job: processed=%d err=%v", processed, err)
+	}
+	mu.Lock()
+	if len(received) != 1 || received[0].event != "course.created" || received[0].signature == "" {
+		t.Fatalf("unexpected received webhook: %+v", received)
+	}
+	expectedMAC := hmac.New(sha256.New, []byte(secret))
+	_, _ = expectedMAC.Write(received[0].body)
+	if received[0].signature != "sha256="+hex.EncodeToString(expectedMAC.Sum(nil)) {
+		t.Fatalf("signature mismatch: %q", received[0].signature)
+	}
+	mu.Unlock()
+
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Task", "max_score": 10}), http.StatusCreated)
+	if _, err := application.Jobs.Enqueue(context.Background(), "webhooks.deliver", nil, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := application.Jobs.RunDue(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("second webhook job: %d %v", processed, err)
+	}
+	deliveries := alice.get("/api/v1/admin/webhooks/deliveries")
+	expectStatus(t, deliveries, http.StatusOK)
+	items := deliveries.data["deliveries"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 deliveries: %s", deliveries.raw)
+	}
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if item["status"] != "succeeded" || item["attempts"] != float64(1) {
+			t.Fatalf("unexpected delivery: %+v", item)
+		}
+	}
+	expectStatus(t, bob.get("/api/v1/admin/webhooks/deliveries"), http.StatusForbidden)
+
+	updated := alice.patch("/api/v1/admin/webhooks/"+webhookID, map[string]any{"enabled": false})
+	expectStatus(t, updated, http.StatusOK)
+	if updated.data["enabled"] != false {
+		t.Fatalf("webhook should be disabled: %s", updated.raw)
+	}
+	expectStatus(t, alice.delete("/api/v1/admin/webhooks/"+webhookID), http.StatusNoContent)
+	expectStatus(t, alice.delete("/api/v1/admin/webhooks/"+webhookID), http.StatusNotFound)
+	audit := alice.get("/api/v1/audit/events?limit=100")
+	if !strings.Contains(string(audit.raw), "webhook.created") || !strings.Contains(string(audit.raw), "webhook.deleted") {
+		t.Fatalf("missing webhook audit events: %s", audit.raw)
 	}
 }
 

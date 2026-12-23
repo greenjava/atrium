@@ -11,6 +11,8 @@ import {
   type OrgMember,
   type OrgRole,
   type PluginInfo,
+  type Webhook,
+  type WebhookDelivery,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
@@ -38,6 +40,12 @@ export function AdminPage() {
   const [ltiDeploymentId, setLtiDeploymentId] = useState('');
   const [ltiInitiateUrl, setLtiInitiateUrl] = useState('');
   const [ltiLaunchUrl, setLtiLaunchUrl] = useState('');
+  const [webhooks, setWebhooks] = useState<Webhook[] | null>(null);
+  const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookDescription, setWebhookDescription] = useState('');
+  const [webhookEvents, setWebhookEvents] = useState('*');
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [health, setHealth] = useState<{ status: string; version: string } | null>(null);
   const [auditPage, setAuditPage] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -55,6 +63,8 @@ export function AdminPage() {
         healthData,
         jobsData,
         ltiData,
+        webhookData,
+        deliveryData,
       ] = await Promise.all([
         api.listMembers(),
         api.listInvitations(),
@@ -65,6 +75,8 @@ export function AdminPage() {
         api.health(),
         api.listAdminJobs(),
         api.listLtiTools(),
+        api.listWebhooks(),
+        api.listWebhookDeliveries(),
       ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
@@ -75,6 +87,8 @@ export function AdminPage() {
       setHealth(healthData);
       setJobs(jobsData);
       setLtiTools(ltiData.tools);
+      setWebhooks(webhookData.webhooks);
+      setDeliveries(deliveryData.deliveries);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -221,6 +235,60 @@ export function AdminPage() {
     setError(null);
     try {
       await api.deleteLtiTool(toolId);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createWebhook = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setCreatedSecret(null);
+    try {
+      const events = webhookEvents
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const created = await api.createWebhook({
+        url: webhookUrl,
+        description: webhookDescription,
+        events,
+      });
+      setCreatedSecret(created.secret ?? null);
+      setWebhookUrl('');
+      setWebhookDescription('');
+      setWebhookEvents('*');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleWebhook = async (webhook: Webhook) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updateWebhook(webhook.id, { enabled: !webhook.enabled });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteWebhook = async (webhookId: string) => {
+    if (!window.confirm(t('admin.webhookDeleteConfirm'))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteWebhook(webhookId);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -730,6 +798,144 @@ export function AdminPage() {
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-webhooks-heading">
+        <h2 id="admin-webhooks-heading">{t('admin.webhooks')}</h2>
+        <p className="muted">{t('admin.webhooksHint')}</p>
+        {createdSecret && (
+          <p className="alert">
+            {t('admin.webhookSecret')}: <code>{createdSecret}</code>
+          </p>
+        )}
+        {webhooks !== null && webhooks.length === 0 && (
+          <p className="muted">{t('admin.webhooksEmpty')}</p>
+        )}
+        {webhooks !== null && webhooks.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.webhookUrl')}</th>
+                  <th>{t('admin.webhookEvents')}</th>
+                  <th>{t('admin.status')}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {webhooks.map((webhook) => (
+                  <tr key={webhook.id}>
+                    <td>
+                      <code>{webhook.url}</code>
+                      {webhook.description && <div className="muted">{webhook.description}</div>}
+                    </td>
+                    <td>
+                      <code>{webhook.events.join(', ')}</code>
+                    </td>
+                    <td>
+                      <span className={webhook.enabled ? 'badge badge-accent' : 'badge'}>
+                        {webhook.enabled ? t('admin.webhookEnabled') : t('admin.webhookDisabled')}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-small btn-ghost"
+                          disabled={busy}
+                          onClick={() => void toggleWebhook(webhook)}
+                        >
+                          {webhook.enabled ? t('admin.disable') : t('admin.enable')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-small btn-ghost"
+                          disabled={busy}
+                          onClick={() => void deleteWebhook(webhook.id)}
+                        >
+                          {t('common.delete')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <form className="form form-inline" onSubmit={createWebhook}>
+          <label className="field">
+            <span>{t('admin.webhookUrl')}</span>
+            <input
+              required
+              type="url"
+              value={webhookUrl}
+              onChange={(event) => setWebhookUrl(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.webhookDescription')}</span>
+            <input
+              maxLength={500}
+              value={webhookDescription}
+              onChange={(event) => setWebhookDescription(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.webhookEvents')}</span>
+            <input
+              required
+              value={webhookEvents}
+              onChange={(event) => setWebhookEvents(event.target.value)}
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {t('admin.webhookCreate')}
+            </button>
+          </div>
+        </form>
+        <h3>{t('admin.webhookDeliveries')}</h3>
+        {deliveries !== null && deliveries.length === 0 && (
+          <p className="muted">{t('admin.webhookDeliveriesEmpty')}</p>
+        )}
+        {deliveries !== null && deliveries.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.time')}</th>
+                  <th>{t('admin.webhookEvents')}</th>
+                  <th>{t('admin.status')}</th>
+                  <th>{t('admin.webhookAttempts')}</th>
+                  <th>{t('admin.details')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deliveries.map((delivery) => (
+                  <tr key={delivery.id}>
+                    <td>{formatDate(delivery.created_at)}</td>
+                    <td>
+                      <code>{delivery.event}</code>
+                    </td>
+                    <td>
+                      <span
+                        className={delivery.status === 'succeeded' ? 'badge badge-accent' : 'badge'}
+                      >
+                        {delivery.status}
+                      </span>
+                    </td>
+                    <td>{delivery.attempts}</td>
+                    <td>
+                      {delivery.last_error ||
+                        (delivery.last_status ? `HTTP ${delivery.last_status}` : '—')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="card stack" aria-labelledby="admin-plugins-heading">

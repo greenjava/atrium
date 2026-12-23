@@ -122,6 +122,10 @@ func (a *App) configureJobs(ctx context.Context, jobsSvc *jobs.Service) error {
 		{"notifications.reminders", func(ctx context.Context, _ json.RawMessage) error {
 			return a.sendDueReminders(ctx)
 		}},
+		{"webhooks.deliver", func(ctx context.Context, _ json.RawMessage) error {
+			_, err := a.webhooksSvc.ProcessDue(ctx)
+			return err
+		}},
 	}
 	for _, entry := range handlers {
 		if err := jobsSvc.Register(entry.jobType, entry.handler); err != nil {
@@ -136,6 +140,7 @@ func (a *App) configureJobs(ctx context.Context, jobsSvc *jobs.Service) error {
 		{"cleanup.invitations", 24 * time.Hour},
 		{"cleanup.jobs", 24 * time.Hour},
 		{"notifications.reminders", time.Hour},
+		{"webhooks.deliver", time.Minute},
 	}
 	if a.cfg.BackupDir != "" {
 		schedules = append(schedules, struct {

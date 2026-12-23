@@ -2488,6 +2488,139 @@ paths:
                 $ref: '#/components/schemas/NotificationPreferences'
         '400':
           $ref: '#/components/responses/Error'
+  /admin/webhooks:
+    get:
+      summary: List webhook subscriptions (owner)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Webhook'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a webhook subscription (owner); signing secret is returned once
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url:
+                  type: string
+                description:
+                  type: string
+                events:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '201':
+          description: Webhook created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/webhooks/deliveries:
+    get:
+      summary: List recent webhook deliveries (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deliveries]
+                properties:
+                  deliveries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookDelivery'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/webhooks/{webhookId}:
+    parameters:
+      - name: webhookId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update a webhook subscription (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                description:
+                  type: string
+                events:
+                  type: array
+                  items:
+                    type: string
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated webhook
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a webhook subscription (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          $ref: '#/components/responses/Error'
   /admin/jobs:
     get:
       summary: List scheduled jobs and recent runs (owner)
@@ -4990,6 +5123,58 @@ components:
         initiate_login_url:
           type: string
         launch_url:
+          type: string
+    Webhook:
+      type: object
+      required: [id, org_id, url, events, description, enabled, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        org_id:
+          type: string
+        url:
+          type: string
+        secret:
+          type: string
+          description: Returned only when creating a webhook
+        events:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    WebhookDelivery:
+      type: object
+      required: [id, webhook_id, event, status, attempts, last_status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        webhook_id:
+          type: string
+        event:
+          type: string
+        status:
+          type: string
+          enum: [pending, retrying, succeeded, failed]
+        attempts:
+          type: integer
+        last_status:
+          type: integer
+        last_error:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        delivered_at:
           type: string
     JobSchedule:
       type: object

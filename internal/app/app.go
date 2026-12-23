@@ -30,6 +30,7 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/reports"
 	"github.com/jwaechter/atrium/internal/modules/scim"
 	"github.com/jwaechter/atrium/internal/modules/scorm"
+	"github.com/jwaechter/atrium/internal/modules/webhooks"
 	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/backup"
@@ -61,6 +62,7 @@ type App struct {
 	scormSvc         *scorm.Service
 	filesSvc         *files.Service
 	notificationsSvc *notifications.Service
+	webhooksSvc      *webhooks.Service
 	auditSvc         *audit.Service
 	pluginRuntime    *plugin.Runtime
 	fileStore        backup.Store
@@ -121,6 +123,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		files.Manifest(),
 		completion.Manifest(),
 		scim.Manifest(),
+		webhooks.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -151,6 +154,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, notifications.Migrations()...)
 	migrations = append(migrations, files.Migrations()...)
 	migrations = append(migrations, completion.Migrations()...)
+	migrations = append(migrations, webhooks.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -195,6 +199,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 
 	auditSvc := audit.NewService(db)
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
+	webhooksSvc := webhooks.NewService(db, recorder)
+	recorder.webhooks = webhooksSvc
 	orgsSvc := orgs.NewService(db, recorder)
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder, mailClient, cfg.PublicURL)
 	var oidcHandler *identity.OIDCHandler
@@ -263,6 +269,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		scormSvc:         scormSvc,
 		filesSvc:         filesSvc,
 		notificationsSvc: notificationsSvc,
+		webhooksSvc:      webhooksSvc,
 		auditSvc:         auditSvc,
 		pluginRuntime:    pluginRuntime,
 		fileStore:        fileStore,
@@ -300,6 +307,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	scimHandler := scim.NewHandler(scimSvc)
 	filesHandler := files.NewHandler(filesSvc)
 	completionHandler := completion.NewHandler(completionSvc)
+	webhooksHandler := webhooks.NewHandler(webhooksSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -334,6 +342,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	filesHandler.RegisterRoutes(mux, a.requireAuth)
 	completionHandler.RegisterRoutes(mux, a.requireAuth)
 	scimHandler.RegisterRoutes(mux, cfg.ScimToken)
+	webhooksHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})
@@ -369,9 +378,10 @@ func (a *App) Close() error {
 }
 
 type eventRecorder struct {
-	audit   platformaudit.Recorder
-	plugins *plugin.Runtime
-	logger  *slog.Logger
+	audit    platformaudit.Recorder
+	plugins  *plugin.Runtime
+	webhooks *webhooks.Service
+	logger   *slog.Logger
 }
 
 // Record persists the audit event and forwards it to subscribed plugins.
@@ -380,6 +390,11 @@ func (r *eventRecorder) Record(ctx context.Context, event platformaudit.Event) e
 	err := r.audit.Record(ctx, event)
 	if pluginErr := r.plugins.DispatchEvent(ctx, event); pluginErr != nil {
 		r.logger.Warn("plugin event dispatch failed", "action", event.Action, "error", pluginErr)
+	}
+	if r.webhooks != nil {
+		if hookErr := r.webhooks.HandleEvent(ctx, event); hookErr != nil {
+			r.logger.Warn("webhook event enqueue failed", "action", event.Action, "error", hookErr)
+		}
 	}
 	return err
 }

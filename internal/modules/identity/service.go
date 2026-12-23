@@ -4,21 +4,25 @@ package identity
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jwaechter/atrium/internal/platform/accounts"
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
+	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/module"
 )
 
@@ -54,21 +58,24 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
-		panic(fmt.Sprintf("identity: read migration: %v", err))
+		panic(fmt.Sprintf("identity: read migration 0001: %v", err))
 	}
-	return []database.Migration{{
-		Module:  "identity",
-		Version: 1,
-		Name:    "init",
-		SQL:     string(sql),
-	}}
+	second, err := migrationsFS.ReadFile("migrations/0002_password_resets.sql")
+	if err != nil {
+		panic(fmt.Sprintf("identity: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "identity", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "identity", Version: 2, Name: "password_resets", SQL: string(second)},
+	}
 }
 
 // Provisioner assigns a newly registered user to an organization.
 type Provisioner interface {
 	JoinDefaultOrg(ctx context.Context, userID string) (orgID string, role authz.Role, err error)
+	AcceptInvitation(ctx context.Context, token, userID, email string) (orgID string, role authz.Role, err error)
 }
 
 // User is a user account.
@@ -92,6 +99,7 @@ type RegisterInput struct {
 	Email       string
 	Password    string
 	DisplayName string
+	InviteToken string
 }
 
 // Service implements authentication and user lookups.
@@ -103,16 +111,24 @@ type Service struct {
 	dummyHash   []byte
 	now         func() time.Time
 	audit       audit.Recorder
+	mail        mailer.Mailer
+	publicURL   string
 }
 
 // NewService returns an identity service.
-func NewService(db *database.DB, provisioner Provisioner, bcryptCost int, sessionTTL time.Duration, recorder audit.Recorder) *Service {
+func NewService(db *database.DB, provisioner Provisioner, bcryptCost int, sessionTTL time.Duration, recorder audit.Recorder, mailClient mailer.Mailer, publicURL string) *Service {
 	dummy, err := bcrypt.GenerateFromPassword([]byte("atrium-dummy-password"), bcryptCost)
 	if err != nil {
 		panic(fmt.Sprintf("identity: invalid bcrypt cost %d: %v", bcryptCost, err))
 	}
 	if recorder == nil {
 		recorder = audit.NopRecorder{}
+	}
+	if mailClient == nil {
+		mailClient = mailer.NewLog(nil)
+	}
+	if publicURL == "" {
+		publicURL = "http://localhost:8080"
 	}
 	return &Service{
 		db:          db,
@@ -122,6 +138,8 @@ func NewService(db *database.DB, provisioner Provisioner, bcryptCost int, sessio
 		dummyHash:   dummy,
 		now:         time.Now,
 		audit:       recorder,
+		mail:        mailClient,
+		publicURL:   strings.TrimRight(publicURL, "/"),
 	}
 }
 
@@ -177,9 +195,16 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Session, erro
 	orgID := ""
 	if s.provisioner != nil {
 		var err error
-		orgID, _, err = s.provisioner.JoinDefaultOrg(ctx, user.ID)
+		if in.InviteToken != "" {
+			orgID, _, err = s.provisioner.AcceptInvitation(ctx, in.InviteToken, user.ID, user.Email)
+		} else {
+			orgID, _, err = s.provisioner.JoinDefaultOrg(ctx, user.ID)
+		}
 		if err != nil {
 			_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM users WHERE id = ?`), user.ID)
+			if errors.Is(err, accounts.ErrInvalidInvitation) {
+				return Session{}, &ValidationError{Fields: map[string]string{"invite_token": "is invalid or expired"}} //nolint:gosec // validation message, not a credential
+			}
 			return Session{}, fmt.Errorf("identity: provision user: %w", err)
 		}
 	}
@@ -259,6 +284,111 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	}
 	if _, err := s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM sessions WHERE token_hash = ?`), hashCode(token)); err != nil {
 		return fmt.Errorf("identity: logout: %w", err)
+	}
+	return nil
+}
+
+// RequestPasswordReset creates a single-use reset token and emails a link to
+// the user. Unknown emails succeed silently to avoid account enumeration.
+func (s *Service) RequestPasswordReset(ctx context.Context, rawEmail string) error {
+	email := normalizeEmail(rawEmail)
+	if err := validateEmail(email); err != nil {
+		return &ValidationError{Fields: map[string]string{"email": err.Error()}}
+	}
+	var user User
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT id, email, display_name FROM users WHERE email = ?`), email).
+		Scan(&user.ID, &user.Email, &user.DisplayName)
+	if database.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("identity: lookup reset user: %w", err)
+	}
+	token, err := idgen.Token(32)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	expires := now.Add(time.Hour)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("identity: begin reset token tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, s.db.Rebind(`DELETE FROM password_resets WHERE user_id = ?`), user.ID); err != nil {
+		return fmt.Errorf("identity: clear reset tokens: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO password_resets (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`),
+		hashCode(token), user.ID, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("identity: insert reset token: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("identity: commit reset token: %w", err)
+	}
+	link := s.publicURL + "/reset-password?token=" + url.QueryEscape(token)
+	msg := mailer.Message{
+		To:      user.Email,
+		Subject: "Reset your Atrium password",
+		Text: fmt.Sprintf("Hello %s,\n\nUse the link below to reset your password. It expires in one hour.\n%s\n\nIf you did not request this, you can ignore this email.\n",
+			user.DisplayName, link),
+	}
+	if err := s.mail.Send(ctx, msg); err != nil {
+		_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM password_resets WHERE token_hash = ?`), hashCode(token))
+		return fmt.Errorf("identity: send reset email: %w", err)
+	}
+	return nil
+}
+
+// ResetPassword sets a new password using a reset token and revokes sessions.
+func (s *Service) ResetPassword(ctx context.Context, token, newPassword string) error {
+	fields := map[string]string{}
+	if len(newPassword) < 8 {
+		fields["password"] = "must be at least 8 characters"
+	} else if len(newPassword) > 72 {
+		fields["password"] = "must be at most 72 bytes"
+	}
+	if strings.TrimSpace(token) == "" {
+		fields["token"] = "is required"
+	}
+	if len(fields) > 0 {
+		return &ValidationError{Fields: fields}
+	}
+	tokenHash := hashCode(token)
+	var userID, expiresRaw string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT user_id, expires_at FROM password_resets WHERE token_hash = ?`), tokenHash).
+		Scan(&userID, &expiresRaw)
+	if database.IsNoRows(err) {
+		return &ValidationError{Fields: map[string]string{"token": "is invalid or expired"}} //nolint:gosec // validation message, not a credential
+	}
+	if err != nil {
+		return fmt.Errorf("identity: lookup reset token: %w", err)
+	}
+	expires, err := time.Parse(time.RFC3339Nano, expiresRaw)
+	if err != nil || !s.now().UTC().Before(expires) {
+		_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM password_resets WHERE token_hash = ?`), tokenHash)
+		return &ValidationError{Fields: map[string]string{"token": "is invalid or expired"}} //nolint:gosec // validation message, not a credential
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("identity: hash password: %w", err)
+	}
+	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(`UPDATE users SET password_hash = ? WHERE id = ?`), string(hash), userID); err != nil {
+			return fmt.Errorf("identity: update password: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(`DELETE FROM password_resets WHERE user_id = ?`), userID); err != nil {
+			return fmt.Errorf("identity: clear reset tokens: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(`DELETE FROM sessions WHERE user_id = ?`), userID); err != nil {
+			return fmt.Errorf("identity: revoke sessions: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	return nil
 }

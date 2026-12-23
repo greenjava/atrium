@@ -41,6 +41,10 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.FilesDriver != "local" || cfg.ImageMaxDim != 1600 || cfg.ImageThumbDim != 320 {
 		t.Fatalf("unexpected storage/image defaults: %+v", cfg)
 	}
+	if cfg.SMTPHost != "" || cfg.SMTPPort != 587 || cfg.SMTPFrom != "no-reply@localhost" ||
+		cfg.PublicURL != "http://localhost:8080" {
+		t.Fatalf("unexpected mail defaults: %+v", cfg)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -65,6 +69,12 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_S3_PATH_STYLE", "true")
 	t.Setenv("ATRIUM_IMAGE_MAX_DIMENSION", "1200")
 	t.Setenv("ATRIUM_IMAGE_THUMBNAIL_DIMENSION", "240")
+	t.Setenv("ATRIUM_SMTP_HOST", "smtp.example.com")
+	t.Setenv("ATRIUM_SMTP_PORT", "2525")
+	t.Setenv("ATRIUM_SMTP_USERNAME", "mailer")
+	t.Setenv("ATRIUM_SMTP_PASSWORD", "secret")
+	t.Setenv("ATRIUM_SMTP_FROM", "atrium@example.com")
+	t.Setenv("ATRIUM_PUBLIC_URL", "https://lms.example.com")
 
 	cfg, err := Load()
 	if err != nil {
@@ -87,6 +97,11 @@ func TestLoadOverrides(t *testing.T) {
 		cfg.S3SecretKey != "secret" || !cfg.S3PathStyle || cfg.ImageMaxDim != 1200 || cfg.ImageThumbDim != 240 {
 		t.Fatalf("unexpected storage overrides: %+v", cfg)
 	}
+	if cfg.SMTPHost != "smtp.example.com" || cfg.SMTPPort != 2525 || cfg.SMTPUsername != "mailer" ||
+		cfg.SMTPPassword != "secret" || cfg.SMTPFrom != "atrium@example.com" ||
+		cfg.PublicURL != "https://lms.example.com" {
+		t.Fatalf("unexpected mail overrides: %+v", cfg)
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -108,6 +123,8 @@ func TestLoadErrors(t *testing.T) {
 		{"bad s3 path style", "ATRIUM_S3_PATH_STYLE", "maybe"},
 		{"bad image max", "ATRIUM_IMAGE_MAX_DIMENSION", "10"},
 		{"bad image thumb", "ATRIUM_IMAGE_THUMBNAIL_DIMENSION", "abc"},
+		{"bad smtp port", "ATRIUM_SMTP_PORT", "0"},
+		{"bad public url", "ATRIUM_PUBLIC_URL", "ftp://example.com"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +141,7 @@ func TestValidate(t *testing.T) {
 		Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour,
 		PluginsDir: "plugins", PluginDataDir: "plugin-data", PluginTimeout: time.Second, FilesDir: "data/files",
 		FilesDriver: "local", ImageMaxDim: 1600, ImageThumbDim: 320,
+		SMTPPort: 587, SMTPFrom: "no-reply@localhost", PublicURL: "http://localhost:8080",
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)

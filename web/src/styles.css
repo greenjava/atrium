@@ -414,6 +414,19 @@ a:focus-visible {
   width: 100%;
 }
 
+.link-button {
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--accent-strong);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: center;
+  text-decoration: underline;
+}
+
 .alert {
   padding: 0.7rem 0.85rem;
   border-radius: 8px;

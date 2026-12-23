@@ -24,6 +24,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/filestore"
 	"github.com/jwaechter/atrium/internal/platform/httpapi"
+	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/module"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 	"github.com/jwaechter/atrium/internal/platform/version"
@@ -46,11 +47,30 @@ type App struct {
 
 // New opens the database, applies migrations and builds the HTTP handler.
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+	return NewWithMailer(ctx, cfg, logger, nil)
+}
+
+// NewWithMailer is New with an explicit mailer (useful for tests).
+func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, mailClient mailer.Mailer) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if mailClient == nil {
+		if cfg.SMTPHost != "" {
+			smtpMailer, err := mailer.NewSMTP(mailer.SMTPOptions{
+				Host: cfg.SMTPHost, Port: cfg.SMTPPort,
+				Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom,
+			})
+			if err != nil {
+				return nil, err
+			}
+			mailClient = smtpMailer
+		} else {
+			mailClient = mailer.NewLog(logger)
+		}
 	}
 	db, err := database.Open(ctx, cfg.DBDriver, cfg.DBDSN)
 	if err != nil {
@@ -131,7 +151,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	auditSvc := audit.NewService(db)
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	orgsSvc := orgs.NewService(db, recorder)
-	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
+	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder, mailClient, cfg.PublicURL)
 	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore, courses.ImageOptions{
 		MaxDimension:       cfg.ImageMaxDim,
 		ThumbnailDimension: cfg.ImageThumbDim,
@@ -153,7 +173,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	identityHandler := identity.NewHandler(identitySvc, cfg.SessionTTL, cfg.CookieSecure)
-	orgsHandler := orgs.NewHandler(orgsSvc, identitySvc)
+	orgsHandler := orgs.NewHandler(orgsSvc, identitySvc, mailClient, cfg.PublicURL)
 	coursesHandler := courses.NewHandler(coursesSvc)
 	auditHandler := audit.NewHandler(auditSvc)
 	pluginsHandler := pluginsmod.NewHandler(pluginRuntime)

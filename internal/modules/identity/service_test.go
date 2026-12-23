@@ -7,16 +7,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jwaechter/atrium/internal/platform/accounts"
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/testutil"
 )
 
 type fakeProvisioner struct {
-	calls []string
-	err   error
+	calls          []string
+	acceptedTokens []string
+	err            error
+	acceptErr      error
+	acceptRole     authz.Role
 }
 
 func (f *fakeProvisioner) JoinDefaultOrg(_ context.Context, userID string) (string, authz.Role, error) {
@@ -27,11 +32,24 @@ func (f *fakeProvisioner) JoinDefaultOrg(_ context.Context, userID string) (stri
 	return "org_default", authz.RoleStudent, nil
 }
 
+func (f *fakeProvisioner) AcceptInvitation(_ context.Context, token, userID, email string) (string, authz.Role, error) {
+	f.calls = append(f.calls, userID)
+	f.acceptedTokens = append(f.acceptedTokens, token)
+	if f.acceptErr != nil {
+		return "", "", f.acceptErr
+	}
+	role := f.acceptRole
+	if role == "" {
+		role = authz.RoleStudent
+	}
+	return "org_default", role, nil
+}
+
 func newTestService(t *testing.T) (*Service, *fakeProvisioner, *database.DB) {
 	t.Helper()
 	db := testutil.DB(t, Migrations()...)
 	prov := &fakeProvisioner{}
-	svc := NewService(db, prov, 4, time.Hour, nil)
+	svc := NewService(db, prov, 4, time.Hour, nil, nil, "")
 	return svc, prov, db
 }
 
@@ -256,7 +274,7 @@ func (c *captureRecorder) Record(_ context.Context, event audit.Event) error {
 func TestRegisterEmitsAuditEvent(t *testing.T) {
 	db := testutil.DB(t, Migrations()...)
 	rec := &captureRecorder{}
-	svc := NewService(db, &fakeProvisioner{}, 4, time.Hour, rec)
+	svc := NewService(db, &fakeProvisioner{}, 4, time.Hour, rec, nil, "")
 	session, err := svc.Register(context.Background(), RegisterInput{
 		Email: "dave@example.com", Password: "password123", DisplayName: "Dave",
 	})
@@ -270,5 +288,131 @@ func TestRegisterEmitsAuditEvent(t *testing.T) {
 	if event.Action != "user.registered" || event.OrgID != "org_default" ||
 		event.TargetID != session.User.ID || event.Metadata["email"] != "dave@example.com" {
 		t.Fatalf("unexpected audit event: %+v", event)
+	}
+}
+
+type captureMailer struct {
+	messages []mailer.Message
+}
+
+func (c *captureMailer) Send(_ context.Context, msg mailer.Message) error {
+	c.messages = append(c.messages, msg)
+	return nil
+}
+
+func TestRequestAndResetPassword(t *testing.T) {
+	db := testutil.DB(t, Migrations()...)
+	prov := &fakeProvisioner{}
+	mail := &captureMailer{}
+	svc := NewService(db, prov, 4, time.Hour, nil, mail, "https://lms.example.test/")
+	ctx := context.Background()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	session, err := svc.Register(ctx, RegisterInput{
+		Email: "alice@example.com", Password: "oldpassword", DisplayName: "Alice",
+	})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := svc.RequestPasswordReset(ctx, " Alice@Example.com "); err != nil {
+		t.Fatalf("RequestPasswordReset: %v", err)
+	}
+	if len(mail.messages) != 1 {
+		t.Fatalf("expected 1 email, got %d", len(mail.messages))
+	}
+	msg := mail.messages[0]
+	if msg.To != "alice@example.com" || !strings.Contains(msg.Subject, "Reset") ||
+		!strings.Contains(msg.Text, "https://lms.example.test/reset-password?token=") {
+		t.Fatalf("unexpected reset email: %+v", msg)
+	}
+	const marker = "?token="
+	start := strings.Index(msg.Text, marker)
+	if start < 0 {
+		t.Fatal("token missing from email")
+	}
+	rest := msg.Text[start+len(marker):]
+	token := strings.Fields(rest)[0]
+
+	// Unknown email succeeds silently; invalid email is a validation error.
+	if err := svc.RequestPasswordReset(ctx, "nobody@example.com"); err != nil {
+		t.Fatalf("unknown email should succeed: %v", err)
+	}
+	if len(mail.messages) != 1 {
+		t.Fatalf("unknown email must not send mail, got %d", len(mail.messages))
+	}
+	if err := svc.RequestPasswordReset(ctx, "invalid"); err == nil {
+		t.Fatal("expected email validation error")
+	}
+
+	var validation *ValidationError
+	if err := svc.ResetPassword(ctx, token, "short"); !errors.As(err, &validation) || validation.Fields["password"] == "" {
+		t.Fatalf("expected password validation, got %v", err)
+	}
+	if err := svc.ResetPassword(ctx, "wrong-token", "newpassword123"); !errors.As(err, &validation) || validation.Fields["token"] == "" {
+		t.Fatalf("expected token validation, got %v", err)
+	}
+	if err := svc.ResetPassword(ctx, token, "newpassword123"); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
+	}
+	if _, err := svc.Login(ctx, "alice@example.com", "oldpassword"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old password should fail, got %v", err)
+	}
+	if _, err := svc.Login(ctx, "alice@example.com", "newpassword123"); err != nil {
+		t.Fatalf("new password should work: %v", err)
+	}
+	if _, err := svc.Authenticate(ctx, session.Token); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("existing sessions should be revoked: %v", err)
+	}
+	if err := svc.ResetPassword(ctx, token, "anotherpassword"); !errors.As(err, &validation) {
+		t.Fatalf("token should be single-use, got %v", err)
+	}
+
+	// Expired token.
+	if err := svc.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if len(mail.messages) != 2 {
+		t.Fatal("expected second reset email")
+	}
+	msg = mail.messages[1]
+	start = strings.Index(msg.Text, marker)
+	token = strings.Fields(msg.Text[start+len(marker):])[0]
+	now = now.Add(2 * time.Hour)
+	if err := svc.ResetPassword(ctx, token, "newpassword456"); !errors.As(err, &validation) {
+		t.Fatalf("expired token should fail, got %v", err)
+	}
+}
+
+func TestRegisterWithInvitation(t *testing.T) {
+	db := testutil.DB(t, Migrations()...)
+	prov := &fakeProvisioner{acceptRole: authz.RoleTeacher}
+	svc := NewService(db, prov, 4, time.Hour, nil, nil, "")
+	ctx := context.Background()
+
+	session, err := svc.Register(ctx, RegisterInput{
+		Email: "bob@example.com", Password: "password123", DisplayName: "Bob", InviteToken: "invite-token",
+	})
+	if err != nil {
+		t.Fatalf("Register with invitation: %v", err)
+	}
+	if session.User.Email != "bob@example.com" || len(prov.acceptedTokens) != 1 || prov.acceptedTokens[0] != "invite-token" {
+		t.Fatalf("invitation not used: %+v", prov.acceptedTokens)
+	}
+
+	prov.acceptErr = accounts.ErrInvalidInvitation
+	_, err = svc.Register(ctx, RegisterInput{
+		Email: "carol@example.com", Password: "password123", DisplayName: "Carol", InviteToken: "bad",
+	})
+	var validation *ValidationError
+	if !errors.As(err, &validation) || validation.Fields["invite_token"] == "" {
+		t.Fatalf("expected invite_token validation error, got %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE email = ?`, "carol@example.com").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("failed invitation registration should not leave a user, count=%d", count)
 	}
 }

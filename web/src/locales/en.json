@@ -31,7 +31,17 @@
     "displayName": "Display name",
     "loginSubmit": "Sign in",
     "registerSubmit": "Create account",
-    "registerHint": "The first account becomes the organization owner."
+    "registerHint": "The first account becomes the organization owner.",
+    "forgotLink": "Forgot password?",
+    "forgotSubmit": "Send reset link",
+    "forgotSent": "If this email exists, a password reset link has been sent.",
+    "backToLogin": "Back to sign in",
+    "inviteHint": "You have been invited to join the organization.",
+    "resetTitle": "Reset password",
+    "newPassword": "New password",
+    "resetSubmit": "Set new password",
+    "resetSuccess": "Password updated. You can now sign in.",
+    "missingToken": "The reset token is missing from the link."
   },
   "dashboard": {
     "title": "Courses",
@@ -203,7 +213,18 @@
     "modules": "Modules",
     "moduleId": "Module",
     "moduleVersion": "Version",
-    "moduleDescription": "Description"
+    "moduleDescription": "Description",
+    "invitations": "Invitations",
+    "inviteEmail": "Email",
+    "inviteRole": "Role",
+    "inviteSubmit": "Send invitation",
+    "invitationsEmpty": "No invitations yet.",
+    "invitationPending": "Pending",
+    "invitationAccepted": "Accepted",
+    "invitationCreated": "Invited",
+    "invitationExpires": "Expires",
+    "revoke": "Revoke",
+    "revokeConfirm": "Revoke this invitation?"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -213,6 +234,8 @@
     "validation_error": "Please check the highlighted fields.",
     "org_last_owner": "Cannot demote the last organization owner.",
     "member_not_found": "Member not found.",
+    "invitation_not_found": "Invitation not found.",
+    "email_failed": "Could not send the email.",
     "assignment_not_found": "Assignment not found.",
     "announcement_not_found": "Announcement not found.",
     "submission_not_found": "Submission not found.",

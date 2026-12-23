@@ -25,6 +25,8 @@ func NewHandler(svc *Service, sessionTTL time.Duration, cookieSecure bool) *Hand
 func (h *Handler) RegisterPublicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/register", h.register)
 	mux.HandleFunc("POST /api/v1/auth/login", h.login)
+	mux.HandleFunc("POST /api/v1/auth/password/forgot", h.forgotPassword)
+	mux.HandleFunc("POST /api/v1/auth/password/reset", h.resetPassword)
 }
 
 // RegisterProtectedRoutes registers authenticated auth routes wrapped with mw.
@@ -43,13 +45,14 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		Email       string `json:"email"`
 		Password    string `json:"password"`
 		DisplayName string `json:"display_name"`
+		InviteToken string `json:"invite_token"`
 	}
 	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
 		h.decodeError(w, err)
 		return
 	}
 	session, err := h.svc.Register(r.Context(), RegisterInput{
-		Email: req.Email, Password: req.Password, DisplayName: req.DisplayName,
+		Email: req.Email, Password: req.Password, DisplayName: req.DisplayName, InviteToken: req.InviteToken,
 	})
 	if err != nil {
 		h.serviceError(w, err)
@@ -88,6 +91,37 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.clearSessionCookie(w)
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		h.decodeError(w, err)
+		return
+	}
+	if err := h.svc.RequestPasswordReset(r.Context(), req.Email); err != nil {
+		h.serviceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		h.decodeError(w, err)
+		return
+	}
+	if err := h.svc.ResetPassword(r.Context(), req.Token, req.Password); err != nil {
+		h.serviceError(w, err)
+		return
+	}
 	httpapi.NoContent(w)
 }
 

@@ -3,15 +3,21 @@ package orgs
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
+	"strings"
 	"time"
 
+	"github.com/jwaechter/atrium/internal/platform/accounts"
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/database"
+	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
 )
 
@@ -20,10 +26,29 @@ const DefaultOrgID = "org_default"
 
 // Sentinel errors.
 var (
-	ErrNotMember   = errors.New("orgs: not a member")
-	ErrInvalidRole = errors.New("orgs: invalid role")
-	ErrLastOwner   = errors.New("orgs: cannot demote the last owner")
+	ErrNotMember          = errors.New("orgs: not a member")
+	ErrInvalidRole        = errors.New("orgs: invalid role")
+	ErrLastOwner          = errors.New("orgs: cannot demote the last owner")
+	ErrInvitationNotFound = errors.New("orgs: invitation not found")
 )
+
+// ValidationError carries per-field validation messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string { return "orgs: validation failed" }
+
+// Invitation is an organization invitation. The raw token is never stored.
+type Invitation struct {
+	ID         string     `json:"id"`
+	Email      string     `json:"email"`
+	Role       authz.Role `json:"role"`
+	ExpiresAt  string     `json:"expires_at"`
+	AcceptedAt string     `json:"accepted_at,omitempty"`
+	CreatedAt  string     `json:"created_at"`
+	InvitedBy  string     `json:"invited_by"`
+}
 
 // Member is an organization membership row.
 type Member struct {
@@ -46,16 +71,18 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
-		panic(fmt.Sprintf("orgs: read migration: %v", err))
+		panic(fmt.Sprintf("orgs: read migration 0001: %v", err))
 	}
-	return []database.Migration{{
-		Module:  "orgs",
-		Version: 1,
-		Name:    "init",
-		SQL:     string(sql),
-	}}
+	second, err := migrationsFS.ReadFile("migrations/0002_invitations.sql")
+	if err != nil {
+		panic(fmt.Sprintf("orgs: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "orgs", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "orgs", Version: 2, Name: "invitations", SQL: string(second)},
+	}
 }
 
 // Org is an organization.
@@ -263,4 +290,154 @@ func (s *Service) UpdateMemberRole(ctx context.Context, orgID, actorID, userID s
 		Metadata: map[string]any{"role": string(role)},
 	})
 	return nil
+}
+
+// CreateInvitation creates an organization invitation token valid for 7 days.
+func (s *Service) CreateInvitation(ctx context.Context, orgID, actorID, rawEmail string, role authz.Role) (Invitation, string, error) {
+	email := normalizeEmail(rawEmail)
+	fields := map[string]string{}
+	if err := validateEmail(email); err != nil {
+		fields["email"] = err.Error()
+	}
+	if !authz.Valid(role) {
+		fields["role"] = "must be owner, teacher or student"
+	}
+	if len(fields) > 0 {
+		return Invitation{}, "", &ValidationError{Fields: fields}
+	}
+	token, err := idgen.Token(32)
+	if err != nil {
+		return Invitation{}, "", err
+	}
+	now := time.Now().UTC()
+	inv := Invitation{
+		ID:        idgen.New(),
+		Email:     email,
+		Role:      role,
+		ExpiresAt: now.Add(7 * 24 * time.Hour).Format(time.RFC3339),
+		CreatedAt: now.Format(time.RFC3339),
+		InvitedBy: actorID,
+	}
+	_, err = s.db.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO invitations (id, org_id, email, role, token_hash, invited_by, expires_at, accepted_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)`),
+		inv.ID, orgID, inv.Email, string(inv.Role), hashCode(token), actorID, inv.ExpiresAt, inv.CreatedAt)
+	if err != nil {
+		return Invitation{}, "", fmt.Errorf("orgs: insert invitation: %w", err)
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: orgID, ActorID: actorID, Action: "org.invitation.created",
+		TargetType: "invitation", TargetID: inv.ID,
+		Metadata: map[string]any{"email": inv.Email, "role": string(inv.Role)},
+	})
+	return inv, token, nil
+}
+
+// ListInvitations returns recent invitations for an organization.
+func (s *Service) ListInvitations(ctx context.Context, orgID string) ([]Invitation, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT id, email, role, expires_at, accepted_at, created_at, invited_by
+		 FROM invitations WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 200`), orgID)
+	if err != nil {
+		return nil, fmt.Errorf("orgs: list invitations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]Invitation, 0)
+	for rows.Next() {
+		var inv Invitation
+		var role string
+		if err := rows.Scan(&inv.ID, &inv.Email, &role, &inv.ExpiresAt, &inv.AcceptedAt, &inv.CreatedAt, &inv.InvitedBy); err != nil {
+			return nil, fmt.Errorf("orgs: scan invitation: %w", err)
+		}
+		inv.Role = authz.Role(role)
+		out = append(out, inv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("orgs: iterate invitations: %w", err)
+	}
+	return out, nil
+}
+
+// AcceptInvitation consumes an invitation token and adds the user to the
+// inviting organization.
+func (s *Service) AcceptInvitation(ctx context.Context, token, userID, userEmail string) (string, authz.Role, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", "", accounts.ErrInvalidInvitation
+	}
+	var orgID, role, email, expiresRaw, id string
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		var acceptedAt string
+		err := tx.QueryRowContext(ctx, s.db.Rebind(
+			`SELECT id, org_id, email, role, expires_at, accepted_at FROM invitations WHERE token_hash = ?`),
+			hashCode(token)).Scan(&id, &orgID, &email, &role, &expiresRaw, &acceptedAt)
+		if database.IsNoRows(err) {
+			return accounts.ErrInvalidInvitation
+		}
+		if err != nil {
+			return fmt.Errorf("orgs: lookup invitation: %w", err)
+		}
+		if acceptedAt != "" || normalizeEmail(userEmail) != email {
+			return accounts.ErrInvalidInvitation
+		}
+		expires, err := time.Parse(time.RFC3339, expiresRaw)
+		if err != nil || !time.Now().UTC().Before(expires) {
+			return accounts.ErrInvalidInvitation
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`),
+			orgID, userID, role, now); err != nil {
+			return fmt.Errorf("orgs: add invited member: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(
+			`UPDATE invitations SET accepted_at = ? WHERE id = ?`), now, id); err != nil {
+			return fmt.Errorf("orgs: mark invitation accepted: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return orgID, authz.Role(role), nil
+}
+
+// RevokeInvitation deletes a pending invitation.
+func (s *Service) RevokeInvitation(ctx context.Context, orgID, actorID, invitationID string) error {
+	res, err := s.db.ExecContext(ctx, s.db.Rebind(
+		`DELETE FROM invitations WHERE id = ? AND org_id = ?`), invitationID, orgID)
+	if err != nil {
+		return fmt.Errorf("orgs: revoke invitation: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrInvitationNotFound
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: orgID, ActorID: actorID, Action: "org.invitation.revoked",
+		TargetType: "invitation", TargetID: invitationID,
+	})
+	return nil
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validateEmail(email string) error {
+	if email == "" {
+		return errors.New("is required")
+	}
+	if len(email) > 254 {
+		return errors.New("is too long")
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !strings.Contains(email, "@") {
+		return errors.New("must be a valid email address")
+	}
+	return nil
+}
+
+func hashCode(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }

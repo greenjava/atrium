@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jwaechter/atrium/internal/platform/config"
+	"github.com/jwaechter/atrium/internal/platform/mailer"
 )
 
 type response struct {
@@ -165,6 +166,11 @@ func newTestServer(t *testing.T) (*httptest.Server, *App) {
 
 func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Server, *App) {
 	t.Helper()
+	return newTestServerWithPluginsAndMailer(t, nil, pluginNames...)
+}
+
+func newTestServerWithPluginsAndMailer(t *testing.T, mailClient mailer.Mailer, pluginNames ...string) (*httptest.Server, *App) {
+	t.Helper()
 	pluginsDir := filepath.Join(t.TempDir(), "plugins")
 	if len(pluginNames) > 0 {
 		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
@@ -190,9 +196,12 @@ func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Se
 		S3Region:      "us-east-1",
 		ImageMaxDim:   1600,
 		ImageThumbDim: 320,
+		SMTPPort:      587,
+		SMTPFrom:      "no-reply@example.test",
+		PublicURL:     "http://localhost:8080",
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	application, err := New(context.Background(), cfg, logger)
+	application, err := NewWithMailer(context.Background(), cfg, logger, mailClient)
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
@@ -1182,6 +1191,141 @@ func TestAdminMembersAndAuditPagination(t *testing.T) {
 	if !seen["org.member.role_updated"] {
 		t.Fatalf("missing admin audit event: %s", allEvents.raw)
 	}
+}
+
+type testMailer struct {
+	messages []mailer.Message
+}
+
+func (m *testMailer) Send(_ context.Context, msg mailer.Message) error {
+	m.messages = append(m.messages, msg)
+	return nil
+}
+
+func newTestServerWithMailer(t *testing.T, m mailer.Mailer) (*httptest.Server, *App) {
+	t.Helper()
+	return newTestServerWithPluginsAndMailer(t, m)
+}
+
+func extractToken(t *testing.T, text, marker string) string {
+	t.Helper()
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		t.Fatalf("marker %q not found in email: %s", marker, text)
+	}
+	rest := text[idx+len(marker):]
+	return strings.Fields(rest)[0]
+}
+
+func TestInvitationsAndPasswordResetFlow(t *testing.T) {
+	mail := &testMailer{}
+	server, _ := newTestServerWithMailer(t, mail)
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	// Owner invites a teacher.
+	invite := alice.post("/api/v1/admin/invitations", map[string]any{
+		"email": "bob@example.com", "role": "teacher",
+	})
+	expectStatus(t, invite, http.StatusCreated)
+	inviteID, _ := invite.data["id"].(string)
+	if inviteID == "" || invite.data["email"] != "bob@example.com" || invite.data["role"] != "teacher" {
+		t.Fatalf("unexpected invitation: %s", invite.raw)
+	}
+	if len(mail.messages) != 1 || mail.messages[0].To != "bob@example.com" {
+		t.Fatalf("invitation email missing: %+v", mail.messages)
+	}
+	inviteToken := strings.SplitN(extractToken(t, mail.messages[0].Text, "invite="), "&", 2)[0]
+
+	expectStatus(t, alice.post("/api/v1/admin/invitations", map[string]any{
+		"email": "bad", "role": "teacher",
+	}), http.StatusBadRequest)
+
+	bob := newTestClient(t, server.URL)
+	badInvite := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "carol@example.com", "password": "password123", "display_name": "Carol",
+		"invite_token": "bogus",
+	})
+	expectStatus(t, badInvite, http.StatusBadRequest)
+	if fields := errorFields(t, badInvite); fields["invite_token"] == nil {
+		t.Fatalf("expected invite_token validation error: %s", badInvite.raw)
+	}
+
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+		"invite_token": inviteToken,
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	expectStatus(t, bobMe, http.StatusOK)
+	if bobMe.data["role"] != "teacher" {
+		t.Fatalf("invited teacher role not applied: %s", bobMe.raw)
+	}
+
+	invList := alice.get("/api/v1/admin/invitations")
+	expectStatus(t, invList, http.StatusOK)
+	invs, _ := invList.data["invitations"].([]any)
+	if len(invs) != 1 || invs[0].(map[string]any)["accepted_at"] == nil || invs[0].(map[string]any)["accepted_at"] == "" {
+		t.Fatalf("invitation not marked accepted: %s", invList.raw)
+	}
+
+	// Revoked invitation cannot be used.
+	revokeInvite := alice.post("/api/v1/admin/invitations", map[string]any{
+		"email": "dave@example.com", "role": "student",
+	})
+	expectStatus(t, revokeInvite, http.StatusCreated)
+	revokeID, _ := revokeInvite.data["id"].(string)
+	revokeToken := strings.SplitN(extractToken(t, mail.messages[len(mail.messages)-1].Text, "invite="), "&", 2)[0]
+	expectStatus(t, alice.delete("/api/v1/admin/invitations/"+revokeID), http.StatusNoContent)
+	dave := newTestClient(t, server.URL)
+	revokedAttempt := dave.post("/api/v1/auth/register", map[string]any{
+		"email": "dave@example.com", "password": "password123", "display_name": "Dave",
+		"invite_token": revokeToken,
+	})
+	expectStatus(t, revokedAttempt, http.StatusBadRequest)
+
+	// Password reset.
+	forgot := alice.post("/api/v1/auth/password/forgot", map[string]any{"email": "alice@example.com"})
+	expectStatus(t, forgot, http.StatusNoContent)
+	lastMail := mail.messages[len(mail.messages)-1]
+	if lastMail.To != "alice@example.com" || !strings.Contains(lastMail.Subject, "Reset") {
+		t.Fatalf("unexpected reset email: %+v", lastMail)
+	}
+	resetToken := extractToken(t, lastMail.Text, "token=")
+	daveCount := len(mail.messages)
+	expectStatus(t, dave.post("/api/v1/auth/password/forgot", map[string]any{"email": "nobody@example.com"}), http.StatusNoContent)
+	if len(mail.messages) != daveCount {
+		t.Fatal("unknown email must not send a reset email")
+	}
+	invalidReset := dave.post("/api/v1/auth/password/reset", map[string]any{
+		"token": "wrong", "password": "newpassword123",
+	})
+	expectStatus(t, invalidReset, http.StatusBadRequest)
+	if fields := errorFields(t, invalidReset); fields["token"] == nil {
+		t.Fatalf("expected token validation error: %s", invalidReset.raw)
+	}
+	expectStatus(t, alice.post("/api/v1/auth/password/reset", map[string]any{
+		"token": resetToken, "password": "newpassword123",
+	}), http.StatusNoContent)
+	// Existing session is revoked by password reset.
+	expectStatus(t, alice.get("/api/v1/auth/me"), http.StatusUnauthorized)
+	oldLogin := alice.post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "password123",
+	})
+	expectStatus(t, oldLogin, http.StatusUnauthorized)
+	newLogin := alice.post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "newpassword123",
+	})
+	expectStatus(t, newLogin, http.StatusOK)
+
+	auditResp := bob.get("/api/v1/audit/events")
+	expectStatus(t, auditResp, http.StatusForbidden)
 }
 
 func ptr(s string) *string { return &s }

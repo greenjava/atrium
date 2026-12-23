@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   type ApiError,
   type AuditEventsResponse,
   api,
+  type Invitation,
   type MetaResponse,
   type OrgMember,
   type OrgRole,
@@ -16,6 +17,9 @@ const AUDIT_PAGE_SIZE = 20;
 export function AdminPage() {
   const { t, lang } = useI18n();
   const [members, setMembers] = useState<OrgMember[] | null>(null);
+  const [invitations, setInvitations] = useState<Invitation[] | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<OrgRole>('student');
   const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
@@ -26,14 +30,17 @@ export function AdminPage() {
 
   const load = useCallback(async () => {
     try {
-      const [memberData, auditData, pluginData, metaData, healthData] = await Promise.all([
-        api.listMembers(),
-        api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
-        api.listPlugins(),
-        api.meta(),
-        api.health(),
-      ]);
+      const [memberData, invitationData, auditData, pluginData, metaData, healthData] =
+        await Promise.all([
+          api.listMembers(),
+          api.listInvitations(),
+          api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
+          api.listPlugins(),
+          api.meta(),
+          api.health(),
+        ]);
       setMembers(memberData.members);
+      setInvitations(invitationData.invitations);
       setAudit(auditData);
       setPlugins(pluginData.plugins);
       setMeta(metaData);
@@ -60,6 +67,36 @@ export function AdminPage() {
     setError(null);
     try {
       await api.updateMemberRole(member.user_id, role);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const invite = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createInvitation(inviteEmail, inviteRole);
+      setInviteEmail('');
+      setInviteRole('student');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revokeInvitation = async (invitationId: string) => {
+    if (!window.confirm(t('admin.revokeConfirm'))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeInvitation(invitationId);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -152,6 +189,84 @@ export function AdminPage() {
                     <td>{formatDate(member.joined_at)}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-invitations-heading">
+        <h2 id="admin-invitations-heading">{t('admin.invitations')}</h2>
+        <form className="form form-inline" onSubmit={invite}>
+          <label className="field">
+            <span>{t('admin.inviteEmail')}</span>
+            <input
+              required
+              type="email"
+              value={inviteEmail}
+              onChange={(event) => setInviteEmail(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.inviteRole')}</span>
+            <select
+              value={inviteRole}
+              onChange={(event) => setInviteRole(event.target.value as OrgRole)}
+            >
+              <option value="student">{t('roles.student')}</option>
+              <option value="teacher">{t('roles.teacher')}</option>
+              <option value="owner">{t('roles.owner')}</option>
+            </select>
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {t('admin.inviteSubmit')}
+            </button>
+          </div>
+        </form>
+        {invitations !== null && invitations.length === 0 && (
+          <p className="muted">{t('admin.invitationsEmpty')}</p>
+        )}
+        {invitations !== null && invitations.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.inviteEmail')}</th>
+                  <th>{t('admin.role')}</th>
+                  <th>{t('admin.invitationCreated')}</th>
+                  <th>{t('admin.status')}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map((inv) => {
+                  const accepted = Boolean(inv.accepted_at);
+                  return (
+                    <tr key={inv.id}>
+                      <td>{inv.email}</td>
+                      <td>{t(`roles.${inv.role}`)}</td>
+                      <td>{formatDate(inv.created_at)}</td>
+                      <td>
+                        <span className={accepted ? 'badge badge-accent' : 'badge'}>
+                          {accepted ? t('admin.invitationAccepted') : t('admin.invitationPending')}
+                        </span>
+                      </td>
+                      <td>
+                        {!accepted && (
+                          <button
+                            type="button"
+                            className="btn btn-small btn-ghost"
+                            disabled={busy}
+                            onClick={() => void revokeInvitation(inv.id)}
+                          >
+                            {t('admin.revoke')}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

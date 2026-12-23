@@ -259,6 +259,16 @@ export interface PluginInfo {
   error?: string;
 }
 
+export interface Invitation {
+  id: string;
+  email: string;
+  role: OrgRole;
+  expires_at: string;
+  accepted_at?: string;
+  created_at: string;
+  invited_by: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -349,7 +359,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 export const api = {
   me: () => request<MeResponse>('/auth/me'),
   meta: () => request<MetaResponse>('/meta'),
-  register: (input: { email: string; password: string; display_name: string }) =>
+  register: (input: {
+    email: string;
+    password: string;
+    display_name: string;
+    invite_token?: string;
+  }) =>
     request<AuthResponse>('/auth/register', {
       method: 'POST',
       body: input,
@@ -358,6 +373,18 @@ export const api = {
   login: (input: { email: string; password: string }) =>
     request<AuthResponse>('/auth/login', { method: 'POST', body: input, skipUnauthorized: true }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  forgotPassword: (email: string) =>
+    request<void>('/auth/password/forgot', {
+      method: 'POST',
+      body: { email },
+      skipUnauthorized: true,
+    }),
+  resetPassword: (token: string, password: string) =>
+    request<void>('/auth/password/reset', {
+      method: 'POST',
+      body: { token, password },
+      skipUnauthorized: true,
+    }),
   listCourses: () => request<{ courses: CourseSummary[] }>('/courses'),
   getCourse: (id: string) => request<CourseDetail>(`/courses/${id}`),
   createCourse: (input: { title: string; summary: string }) =>
@@ -485,6 +512,10 @@ export const api = {
   listMembers: () => request<{ members: OrgMember[] }>('/admin/members'),
   updateMemberRole: (userId: string, role: OrgRole) =>
     request<OrgMember>(`/admin/members/${userId}`, { method: 'PATCH', body: { role } }),
+  listInvitations: () => request<{ invitations: Invitation[] }>('/admin/invitations'),
+  createInvitation: (email: string, role: OrgRole) =>
+    request<Invitation>('/admin/invitations', { method: 'POST', body: { email, role } }),
+  revokeInvitation: (id: string) => request<void>(`/admin/invitations/${id}`, { method: 'DELETE' }),
   listAuditEvents: (limit: number, offset: number) =>
     request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),

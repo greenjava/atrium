@@ -31,7 +31,17 @@
     "displayName": "Nom affiché",
     "loginSubmit": "Se connecter",
     "registerSubmit": "Créer le compte",
-    "registerHint": "Le premier compte devient propriétaire de l'organisation."
+    "registerHint": "Le premier compte devient propriétaire de l'organisation.",
+    "forgotLink": "Mot de passe oublié ?",
+    "forgotSubmit": "Envoyer le lien de réinitialisation",
+    "forgotSent": "Si cette adresse existe, un lien de réinitialisation a été envoyé.",
+    "backToLogin": "Retour à la connexion",
+    "inviteHint": "Vous avez été invité à rejoindre l'organisation.",
+    "resetTitle": "Réinitialiser le mot de passe",
+    "newPassword": "Nouveau mot de passe",
+    "resetSubmit": "Définir le nouveau mot de passe",
+    "resetSuccess": "Mot de passe mis à jour. Vous pouvez maintenant vous connecter.",
+    "missingToken": "Le jeton de réinitialisation est absent du lien."
   },
   "dashboard": {
     "title": "Cours",
@@ -203,7 +213,18 @@
     "modules": "Modules",
     "moduleId": "Module",
     "moduleVersion": "Version",
-    "moduleDescription": "Description"
+    "moduleDescription": "Description",
+    "invitations": "Invitations",
+    "inviteEmail": "Adresse e-mail",
+    "inviteRole": "Rôle",
+    "inviteSubmit": "Envoyer l'invitation",
+    "invitationsEmpty": "Aucune invitation pour le moment.",
+    "invitationPending": "En attente",
+    "invitationAccepted": "Acceptée",
+    "invitationCreated": "Invité le",
+    "invitationExpires": "Expire le",
+    "revoke": "Révoquer",
+    "revokeConfirm": "Révoquer cette invitation ?"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -213,6 +234,8 @@
     "validation_error": "Veuillez vérifier les champs indiqués.",
     "org_last_owner": "Impossible de rétrograder le dernier propriétaire de l'organisation.",
     "member_not_found": "Membre introuvable.",
+    "invitation_not_found": "Invitation introuvable.",
+    "email_failed": "Impossible d'envoyer l'e-mail.",
     "assignment_not_found": "Devoir introuvable.",
     "announcement_not_found": "Annonce introuvable.",
     "submission_not_found": "Remise introuvable.",

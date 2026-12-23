@@ -7,6 +7,7 @@ It is designed to be easy to self-host as a single Go binary.
 The first milestone implements the core platform:
 
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
+- password reset by email, member invitations and transactional emails (SMTP or log mailer);
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, grades and feedback;
@@ -93,6 +94,12 @@ for the frontend to work. Open <http://localhost:5173> during development.
 | `ATRIUM_S3_PATH_STYLE` | `false` | Use path-style bucket URLs (often needed for MinIO) |
 | `ATRIUM_IMAGE_MAX_DIMENSION` | `1600` | Max width/height of the resized main image |
 | `ATRIUM_IMAGE_THUMBNAIL_DIMENSION` | `320` | Max width/height of thumbnails |
+| `ATRIUM_SMTP_HOST` | — | SMTP host; when empty emails are logged by the log mailer |
+| `ATRIUM_SMTP_PORT` | `587` | SMTP port |
+| `ATRIUM_SMTP_USERNAME` | — | SMTP username (optional) |
+| `ATRIUM_SMTP_PASSWORD` | — | SMTP password (optional) |
+| `ATRIUM_SMTP_FROM` | `no-reply@localhost` | Sender address |
+| `ATRIUM_PUBLIC_URL` | `http://localhost:8080` | Public base URL used in email links |
 
 Commands:
 
@@ -197,6 +204,7 @@ internal/platform     shared infrastructure and contracts (no feature logic)
   filestore           local filesystem and S3-compatible object storage
   httpapi             JSON helpers, errors, middleware
   idgen               UUIDs and random tokens
+  mailer              SMTP and log mailers for transactional emails
   module              module manifest registry
   plugin              sandboxed WebAssembly plugin runtime (wazero)
   testutil            test helpers
@@ -258,8 +266,11 @@ risk; they do not replace code review for security and business logic.
 
 - Single organization per instance (`org_default`); the schema already carries
   `org_id` for future multi-organization support.
-- No password reset, email verification, login rate limiting or file uploads
+- No email verification, login rate limiting, MFA or generic file uploads
   yet; sessions live in the database and expire after 30 days by default.
+  Transactional emails (password reset, invitations) use SMTP when configured,
+  otherwise they are logged to stderr for local development. Invitations are
+  managed by owners from the admin page.
 - PostgreSQL support is implemented through the same dialect helper but CI
   currently runs SQLite integration tests only.
 - Validation messages returned in `error.fields` are English; the UI translates

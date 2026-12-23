@@ -58,6 +58,47 @@ paths:
                 $ref: '#/components/schemas/AuthResponse'
         '401':
           $ref: '#/components/responses/Error'
+  /auth/password/forgot:
+    post:
+      summary: Request a password reset email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '204':
+          description: Reset email sent if the account exists
+        '400':
+          $ref: '#/components/responses/Error'
+  /auth/password/reset:
+    post:
+      summary: Reset password with a single-use email token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
+      responses:
+        '204':
+          description: Password updated and sessions revoked
+        '400':
+          $ref: '#/components/responses/Error'
   /auth/logout:
     post:
       summary: Destroy the current session
@@ -450,6 +491,79 @@ paths:
         '400':
           $ref: '#/components/responses/Error'
         '403':
+          $ref: '#/components/responses/Error'
+  /admin/invitations:
+    get:
+      summary: List organization invitations (owner only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitations]
+                properties:
+                  invitations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invitation'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Invite an email address to the organization (owner only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                role:
+                  type: string
+                  enum: [owner, teacher, student]
+      responses:
+        '201':
+          description: Invitation created and email sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /admin/invitations/{invitationId}:
+    parameters:
+      - name: invitationId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Revoke a pending invitation (owner only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Invitation revoked
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /admin/members:
     get:
@@ -1270,6 +1384,9 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+        invite_token:
+          type: string
+          description: Optional organization invitation token
     LoginInput:
       type: object
       required: [email, password]
@@ -1879,6 +1996,25 @@ components:
           type: string
           enum: [loaded, invalid]
         error:
+          type: string
+    Invitation:
+      type: object
+      required: [id, email, role, expires_at, created_at, invited_by]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [owner, teacher, student]
+        expires_at:
+          type: string
+        accepted_at:
+          type: string
+        created_at:
+          type: string
+        invited_by:
           type: string
     OrgMember:
       type: object

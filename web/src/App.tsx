@@ -8,6 +8,7 @@ import { AuthPage } from './pages/AuthPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { QuizzesPage } from './pages/QuizzesPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
 export default function App() {
   const { t } = useI18n();
@@ -55,7 +56,12 @@ export default function App() {
   }
 
   if (!me) {
-    return <AuthPage onAuthenticated={refresh} />;
+    return (
+      <Routes>
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="*" element={<AuthPage onAuthenticated={refresh} />} />
+      </Routes>
+    );
   }
 
   return (

@@ -33,6 +33,12 @@ type Config struct {
 	S3PathStyle   bool
 	ImageMaxDim   int
 	ImageThumbDim int
+	SMTPHost      string
+	SMTPPort      int
+	SMTPUsername  string
+	SMTPPassword  string
+	SMTPFrom      string
+	PublicURL     string
 }
 
 // Load builds a Config from the process environment.
@@ -58,6 +64,12 @@ func Load() (Config, error) {
 		S3SecretKey:   os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
 		ImageMaxDim:   1600,
 		ImageThumbDim: 320,
+		SMTPHost:      os.Getenv("ATRIUM_SMTP_HOST"),
+		SMTPPort:      587,
+		SMTPUsername:  os.Getenv("ATRIUM_SMTP_USERNAME"),
+		SMTPPassword:  os.Getenv("ATRIUM_SMTP_PASSWORD"),
+		SMTPFrom:      env("ATRIUM_SMTP_FROM", "no-reply@localhost"),
+		PublicURL:     env("ATRIUM_PUBLIC_URL", "http://localhost:8080"),
 	}
 
 	if raw := os.Getenv("ATRIUM_BCRYPT_COST"); raw != "" {
@@ -122,6 +134,13 @@ func Load() (Config, error) {
 		}
 		cfg.ImageThumbDim = dim
 	}
+	if raw := os.Getenv("ATRIUM_SMTP_PORT"); raw != "" {
+		port, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid ATRIUM_SMTP_PORT: %w", err)
+		}
+		cfg.SMTPPort = port
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -131,6 +150,19 @@ func Load() (Config, error) {
 
 // Validate checks that the configuration is usable.
 func (c Config) Validate() error {
+	if err := c.validateCore(); err != nil {
+		return err
+	}
+	if err := c.validateStorage(); err != nil {
+		return err
+	}
+	if err := c.validateImages(); err != nil {
+		return err
+	}
+	return c.validateMail()
+}
+
+func (c Config) validateCore() error {
 	if strings.TrimSpace(c.Addr) == "" {
 		return fmt.Errorf("addr must not be empty")
 	}
@@ -157,6 +189,10 @@ func (c Config) Validate() error {
 	if c.PluginTimeout <= 0 {
 		return fmt.Errorf("plugin timeout must be positive")
 	}
+	return nil
+}
+
+func (c Config) validateStorage() error {
 	if strings.TrimSpace(c.FilesDir) == "" {
 		return fmt.Errorf("files directory must not be empty")
 	}
@@ -175,11 +211,28 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("unsupported files driver %q (want local or s3)", c.FilesDriver)
 	}
+	return nil
+}
+
+func (c Config) validateImages() error {
 	if c.ImageMaxDim < 100 || c.ImageMaxDim > 8000 {
 		return fmt.Errorf("image max dimension must be between 100 and 8000")
 	}
 	if c.ImageThumbDim < 32 || c.ImageThumbDim > 2000 {
 		return fmt.Errorf("image thumbnail dimension must be between 32 and 2000")
+	}
+	return nil
+}
+
+func (c Config) validateMail() error {
+	if c.SMTPPort < 1 || c.SMTPPort > 65535 {
+		return fmt.Errorf("SMTP port must be between 1 and 65535")
+	}
+	if c.SMTPHost != "" && strings.TrimSpace(c.SMTPFrom) == "" {
+		return fmt.Errorf("SMTP from address must not be empty when SMTP host is set")
+	}
+	if !strings.HasPrefix(c.PublicURL, "http://") && !strings.HasPrefix(c.PublicURL, "https://") {
+		return fmt.Errorf("public URL must start with http:// or https://")
 	}
 	return nil
 }

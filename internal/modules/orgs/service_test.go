@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/jwaechter/atrium/internal/platform/accounts"
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/testutil"
@@ -158,5 +160,100 @@ func TestListMembersAndUpdateMemberRole(t *testing.T) {
 	}
 	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u2", "u1", authz.RoleTeacher); err != nil {
 		t.Fatalf("demoting one of two owners should work: %v", err)
+	}
+}
+
+func TestInvitationsLifecycle(t *testing.T) {
+	db := testutil.DB(t, Migrations()...)
+	rec := &captureAudit{}
+	svc := NewService(db, rec)
+	ctx := context.Background()
+
+	_, _, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", "bad-email", authz.RoleTeacher)
+	var validation *ValidationError
+	if !errors.As(err, &validation) || validation.Fields["email"] == "" {
+		t.Fatalf("expected email validation error, got %v", err)
+	}
+	_, _, err = svc.CreateInvitation(ctx, DefaultOrgID, "u1", "bob@example.com", authz.Role("admin"))
+	if !errors.As(err, &validation) || validation.Fields["role"] == "" {
+		t.Fatalf("expected role validation error, got %v", err)
+	}
+
+	inv, token, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", " Bob@Example.com ", authz.RoleTeacher)
+	if err != nil {
+		t.Fatalf("CreateInvitation: %v", err)
+	}
+	if inv.Email != "bob@example.com" || inv.Role != authz.RoleTeacher || token == "" || inv.AcceptedAt != "" {
+		t.Fatalf("unexpected invitation: %+v", inv)
+	}
+	var rawTokenCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM invitations WHERE token_hash = ?`, token).Scan(&rawTokenCount); err != nil {
+		t.Fatal(err)
+	}
+	if rawTokenCount != 0 {
+		t.Fatal("raw invitation token must not be stored")
+	}
+
+	list, err := svc.ListInvitations(ctx, DefaultOrgID)
+	if err != nil || len(list) != 1 || list[0].ID != inv.ID {
+		t.Fatalf("ListInvitations: %+v err=%v", list, err)
+	}
+
+	if _, _, err := svc.AcceptInvitation(ctx, token, "u2", "other@example.com"); !errors.Is(err, accounts.ErrInvalidInvitation) {
+		t.Fatalf("email mismatch should fail, got %v", err)
+	}
+	if _, _, err := svc.AcceptInvitation(ctx, "wrong-token", "u2", "bob@example.com"); !errors.Is(err, accounts.ErrInvalidInvitation) {
+		t.Fatalf("wrong token should fail, got %v", err)
+	}
+	orgID, role, err := svc.AcceptInvitation(ctx, token, "u2", "BOB@example.com")
+	if err != nil {
+		t.Fatalf("AcceptInvitation: %v", err)
+	}
+	if orgID != DefaultOrgID || role != authz.RoleTeacher {
+		t.Fatalf("unexpected accepted invitation: org=%q role=%q", orgID, role)
+	}
+	storedRole, err := svc.Role(ctx, DefaultOrgID, "u2")
+	if err != nil || storedRole != authz.RoleTeacher {
+		t.Fatalf("member role = %q err=%v", storedRole, err)
+	}
+	if _, _, err := svc.AcceptInvitation(ctx, token, "u3", "bob@example.com"); !errors.Is(err, accounts.ErrInvalidInvitation) {
+		t.Fatalf("token must be single-use, got %v", err)
+	}
+	list, _ = svc.ListInvitations(ctx, DefaultOrgID)
+	if len(list) != 1 || list[0].AcceptedAt == "" {
+		t.Fatalf("accepted_at not recorded: %+v", list)
+	}
+
+	// Expired invitation.
+	expired, token2, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", "eve@example.com", authz.RoleStudent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE invitations SET expires_at = ? WHERE id = ?`,
+		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), expired.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.AcceptInvitation(ctx, token2, "u4", "eve@example.com"); !errors.Is(err, accounts.ErrInvalidInvitation) {
+		t.Fatalf("expired invitation should fail, got %v", err)
+	}
+
+	pending, _, err := svc.CreateInvitation(ctx, DefaultOrgID, "u1", "pending@example.com", authz.RoleStudent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RevokeInvitation(ctx, DefaultOrgID, "u1", "missing"); !errors.Is(err, ErrInvitationNotFound) {
+		t.Fatalf("expected ErrInvitationNotFound, got %v", err)
+	}
+	if err := svc.RevokeInvitation(ctx, DefaultOrgID, "u1", pending.ID); err != nil {
+		t.Fatalf("RevokeInvitation: %v", err)
+	}
+	actions := map[string]bool{}
+	for _, event := range rec.events {
+		actions[event.Action] = true
+	}
+	for _, want := range []string{"org.invitation.created", "org.invitation.revoked"} {
+		if !actions[want] {
+			t.Errorf("missing audit event %q", want)
+		}
 	}
 }

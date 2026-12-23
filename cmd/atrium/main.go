@@ -86,6 +86,12 @@ Environment:
   ATRIUM_S3_PATH_STYLE        true for path-style S3 endpoints
   ATRIUM_IMAGE_MAX_DIMENSION  resized image max dimension (default 1600)
   ATRIUM_IMAGE_THUMBNAIL_DIMENSION thumbnail max dimension (default 320)
+  ATRIUM_SMTP_HOST            SMTP host (empty logs emails to stderr)
+  ATRIUM_SMTP_PORT            SMTP port (default 587)
+  ATRIUM_SMTP_USERNAME        SMTP username (optional)
+  ATRIUM_SMTP_PASSWORD        SMTP password (optional)
+  ATRIUM_SMTP_FROM            sender address (default no-reply@localhost)
+  ATRIUM_PUBLIC_URL           public base URL for email links (default http://localhost:8080)
 `, version.Version)
 }
 

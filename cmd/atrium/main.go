@@ -85,6 +85,10 @@ Environment:
   ATRIUM_ADDR                 listen address (default :8080)
   ATRIUM_DB_DRIVER            sqlite or postgres (default sqlite)
   ATRIUM_DB_DSN               database path or DSN (default atrium.db)
+  ATRIUM_DB_MAX_OPEN_CONNS    database connection pool max open (default 25)
+  ATRIUM_DB_MAX_IDLE_CONNS    database connection pool max idle (default 5)
+  ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES connection max lifetime (default 30)
+  ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES connection max idle time (default 5)
   ATRIUM_BCRYPT_COST          bcrypt cost (default 12)
   ATRIUM_SESSION_TTL_HOURS    session lifetime in hours (default 720)
   ATRIUM_COOKIE_SECURE        true to set Secure on session cookies

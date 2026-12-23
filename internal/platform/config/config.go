@@ -15,6 +15,10 @@ type Config struct {
 	Addr                  string
 	DBDriver              string
 	DBDSN                 string
+	DBMaxOpenConns        int
+	DBMaxIdleConns        int
+	DBConnMaxLifetime     time.Duration
+	DBConnMaxIdleTime     time.Duration
 	BcryptCost            int
 	SessionTTL            time.Duration
 	CookieSecure          bool
@@ -65,6 +69,10 @@ func Load() (Config, error) {
 		Addr:                  env("ATRIUM_ADDR", ":8080"),
 		DBDriver:              strings.ToLower(env("ATRIUM_DB_DRIVER", "sqlite")),
 		DBDSN:                 env("ATRIUM_DB_DSN", "atrium.db"),
+		DBMaxOpenConns:        25,
+		DBMaxIdleConns:        5,
+		DBConnMaxLifetime:     30 * time.Minute,
+		DBConnMaxIdleTime:     5 * time.Minute,
 		BcryptCost:            12,
 		SessionTTL:            30 * 24 * time.Hour,
 		CookieSecure:          false,
@@ -108,6 +116,9 @@ func Load() (Config, error) {
 	}
 
 	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
+		return Config{}, err
+	}
+	if err := applyDBPoolEnv(&cfg); err != nil {
 		return Config{}, err
 	}
 
@@ -190,6 +201,41 @@ func envInt(name string, dst *int) error {
 	return nil
 }
 
+func applyDBPoolEnv(cfg *Config) error {
+	if err := envInt("ATRIUM_DB_MAX_OPEN_CONNS", &cfg.DBMaxOpenConns); err != nil {
+		return err
+	}
+	if err := envInt("ATRIUM_DB_MAX_IDLE_CONNS", &cfg.DBMaxIdleConns); err != nil {
+		return err
+	}
+	if cfg.DBMaxOpenConns < 1 {
+		return fmt.Errorf("ATRIUM_DB_MAX_OPEN_CONNS must be at least 1")
+	}
+	if cfg.DBMaxIdleConns < 1 || cfg.DBMaxIdleConns > cfg.DBMaxOpenConns {
+		return fmt.Errorf("ATRIUM_DB_MAX_IDLE_CONNS must be between 1 and ATRIUM_DB_MAX_OPEN_CONNS")
+	}
+	if err := envMinutes("ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES", &cfg.DBConnMaxLifetime); err != nil {
+		return err
+	}
+	return envMinutes("ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES", &cfg.DBConnMaxIdleTime)
+}
+
+func envMinutes(name string, dst *time.Duration) error {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	minutes, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", name, err)
+	}
+	if minutes < 1 {
+		return fmt.Errorf("%s must be at least 1", name)
+	}
+	*dst = time.Duration(minutes) * time.Minute
+	return nil
+}
+
 func envBool(name string, dst *bool) error {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -206,6 +252,9 @@ func envBool(name string, dst *bool) error {
 // Validate checks that the configuration is usable.
 func (c Config) Validate() error {
 	if err := c.validateCore(); err != nil {
+		return err
+	}
+	if err := c.validateDatabase(); err != nil {
 		return err
 	}
 	if err := c.validateStorage(); err != nil {
@@ -299,6 +348,19 @@ func (c Config) validateCore() error {
 		}
 	default:
 		return fmt.Errorf("unsupported plugin signature policy %q (want optional or require)", c.PluginSignaturePolicy)
+	}
+	return nil
+}
+
+func (c Config) validateDatabase() error {
+	if c.DBMaxOpenConns < 0 || c.DBMaxIdleConns < 0 || c.DBConnMaxLifetime < 0 || c.DBConnMaxIdleTime < 0 {
+		return fmt.Errorf("database pool options must not be negative")
+	}
+	if c.DBMaxOpenConns > 0 && c.DBMaxIdleConns > c.DBMaxOpenConns {
+		return fmt.Errorf("database max idle connections must not exceed max open connections")
+	}
+	if c.DBConnMaxIdleTime > 0 && c.DBConnMaxLifetime > 0 && c.DBConnMaxIdleTime > c.DBConnMaxLifetime {
+		return fmt.Errorf("database connection max idle time must not exceed max lifetime")
 	}
 	return nil
 }

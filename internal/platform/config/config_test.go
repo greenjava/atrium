@@ -10,6 +10,10 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_ADDR", "")
 	t.Setenv("ATRIUM_DB_DRIVER", "")
 	t.Setenv("ATRIUM_DB_DSN", "")
+	t.Setenv("ATRIUM_DB_MAX_OPEN_CONNS", "")
+	t.Setenv("ATRIUM_DB_MAX_IDLE_CONNS", "")
+	t.Setenv("ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES", "")
+	t.Setenv("ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES", "")
 	t.Setenv("ATRIUM_BCRYPT_COST", "")
 	t.Setenv("ATRIUM_SESSION_TTL_HOURS", "")
 	t.Setenv("ATRIUM_COOKIE_SECURE", "")
@@ -43,6 +47,10 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.Addr != ":8080" || cfg.DBDriver != "sqlite" || cfg.DBDSN != "atrium.db" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.DBMaxOpenConns != 25 || cfg.DBMaxIdleConns != 5 ||
+		cfg.DBConnMaxLifetime != 30*time.Minute || cfg.DBConnMaxIdleTime != 5*time.Minute {
+		t.Fatalf("unexpected database pool defaults: %+v", cfg)
 	}
 	if cfg.BcryptCost != 12 || cfg.SessionTTL != 30*24*time.Hour || cfg.CookieSecure {
 		t.Fatalf("unexpected security defaults: %+v", cfg)
@@ -78,6 +86,10 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_ADDR", "127.0.0.1:9000")
 	t.Setenv("ATRIUM_DB_DRIVER", "POSTGRES")
 	t.Setenv("ATRIUM_DB_DSN", "postgres://localhost/atrium")
+	t.Setenv("ATRIUM_DB_MAX_OPEN_CONNS", "12")
+	t.Setenv("ATRIUM_DB_MAX_IDLE_CONNS", "3")
+	t.Setenv("ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES", "60")
+	t.Setenv("ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES", "10")
 	t.Setenv("ATRIUM_BCRYPT_COST", "10")
 	t.Setenv("ATRIUM_SESSION_TTL_HOURS", "12")
 	t.Setenv("ATRIUM_COOKIE_SECURE", "true")
@@ -128,6 +140,10 @@ func TestLoadOverrides(t *testing.T) {
 	if cfg.Addr != "127.0.0.1:9000" || cfg.DBDriver != "postgres" || cfg.DBDSN != "postgres://localhost/atrium" {
 		t.Fatalf("unexpected overrides: %+v", cfg)
 	}
+	if cfg.DBMaxOpenConns != 12 || cfg.DBMaxIdleConns != 3 ||
+		cfg.DBConnMaxLifetime != 60*time.Minute || cfg.DBConnMaxIdleTime != 10*time.Minute {
+		t.Fatalf("unexpected database pool overrides: %+v", cfg)
+	}
 	if cfg.BcryptCost != 10 || cfg.SessionTTL != 12*time.Hour || !cfg.CookieSecure || cfg.LogLevel != slog.LevelDebug {
 		t.Fatalf("unexpected overrides: %+v", cfg)
 	}
@@ -169,6 +185,13 @@ func TestLoadErrors(t *testing.T) {
 		val  string
 	}{
 		{"bad cost", "ATRIUM_BCRYPT_COST", "abc"},
+		{"bad max open conns", "ATRIUM_DB_MAX_OPEN_CONNS", "abc"},
+		{"zero max open conns", "ATRIUM_DB_MAX_OPEN_CONNS", "0"},
+		{"bad max idle conns", "ATRIUM_DB_MAX_IDLE_CONNS", "abc"},
+		{"zero max idle conns", "ATRIUM_DB_MAX_IDLE_CONNS", "0"},
+		{"idle exceeds open", "ATRIUM_DB_MAX_IDLE_CONNS", "26"},
+		{"bad conn lifetime", "ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES", "0"},
+		{"bad conn idle time", "ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES", "abc"},
 		{"bad ttl", "ATRIUM_SESSION_TTL_HOURS", "abc"},
 		{"bad secure", "ATRIUM_COOKIE_SECURE", "maybe"},
 		{"bad level", "ATRIUM_LOG_LEVEL", "verbose"},
@@ -234,6 +257,9 @@ func TestValidate(t *testing.T) {
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, SAMLKeyFile: "key.pem"},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, PluginSignaturePolicy: "strict"},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, PluginSignaturePolicy: "require"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, DBMaxOpenConns: -1},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, DBMaxOpenConns: 5, DBMaxIdleConns: 6},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, DBConnMaxLifetime: time.Minute, DBConnMaxIdleTime: 2 * time.Minute},
 	}
 	for i, cfg := range invalid {
 		if err := cfg.Validate(); err == nil {

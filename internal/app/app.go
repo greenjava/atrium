@@ -96,7 +96,12 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 			mailClient = mailer.NewLog(logger)
 		}
 	}
-	db, err := database.Open(ctx, cfg.DBDriver, cfg.DBDSN)
+	db, err := database.OpenWithOptions(ctx, cfg.DBDriver, cfg.DBDSN, database.Options{
+		MaxOpenConns:    cfg.DBMaxOpenConns,
+		MaxIdleConns:    cfg.DBMaxIdleConns,
+		ConnMaxLifetime: cfg.DBConnMaxLifetime,
+		ConnMaxIdleTime: cfg.DBConnMaxIdleTime,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -23,8 +23,41 @@ type DB struct {
 	Driver string
 }
 
-// Open opens a SQLite or PostgreSQL database and verifies connectivity.
+// Options configures the database connection pool. Zero values select
+// defaults suitable for small self-hosted instances.
+type Options struct {
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+}
+
+// Open opens a SQLite or PostgreSQL database with default pool settings and
+// verifies connectivity.
 func Open(ctx context.Context, driver, dsn string) (*DB, error) {
+	return OpenWithOptions(ctx, driver, dsn, Options{})
+}
+
+// OpenWithOptions opens a SQLite or PostgreSQL database and verifies connectivity.
+func OpenWithOptions(ctx context.Context, driver, dsn string, opts Options) (*DB, error) {
+	if opts.MaxOpenConns < 0 || opts.MaxIdleConns < 0 || opts.ConnMaxLifetime < 0 || opts.ConnMaxIdleTime < 0 {
+		return nil, errors.New("database pool options must not be negative")
+	}
+	if opts.MaxOpenConns == 0 {
+		opts.MaxOpenConns = 25
+	}
+	if opts.MaxIdleConns == 0 {
+		opts.MaxIdleConns = 5
+	}
+	if opts.MaxIdleConns > opts.MaxOpenConns {
+		return nil, errors.New("database max idle connections must not exceed max open connections")
+	}
+	if opts.ConnMaxLifetime == 0 {
+		opts.ConnMaxLifetime = 30 * time.Minute
+	}
+	if opts.ConnMaxIdleTime == 0 {
+		opts.ConnMaxIdleTime = 5 * time.Minute
+	}
 	switch driver {
 	case "sqlite":
 		dsn = prepareSQLiteDSN(dsn)
@@ -50,8 +83,13 @@ func Open(ctx context.Context, driver, dsn string) (*DB, error) {
 		// SQLite writes are serialized; a single connection keeps transactions
 		// and in-memory databases predictable for small self-hosted instances.
 		sqldb.SetMaxOpenConns(1)
+		sqldb.SetMaxIdleConns(1)
+	} else {
+		sqldb.SetMaxOpenConns(opts.MaxOpenConns)
+		sqldb.SetMaxIdleConns(opts.MaxIdleConns)
 	}
-	sqldb.SetConnMaxLifetime(30 * time.Minute)
+	sqldb.SetConnMaxLifetime(opts.ConnMaxLifetime)
+	sqldb.SetConnMaxIdleTime(opts.ConnMaxIdleTime)
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -73,7 +111,7 @@ func prepareSQLiteDSN(dsn string) string {
 		return dsn
 	}
 	if dir := filepath.Dir(dsn); dir != "." && dir != "" {
-		if err := os.MkdirAll(dir, 0o750); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // path is the operator-configured local SQLite DSN
 			// Open will surface the real error later.
 			return dsn
 		}
@@ -90,7 +128,9 @@ func (d *DB) Rebind(query string) string {
 	return Rebind(d.Driver, query)
 }
 
-// Rebind rewrites SQL placeholders (?) for the given dialect.
+// Rebind rewrites SQL placeholders (?) for the given dialect. Placeholders
+// inside single-quoted strings, double-quoted identifiers, comments and
+// PostgreSQL dollar-quoted strings are left untouched.
 func Rebind(driver, query string) string {
 	if driver != "postgres" {
 		return query
@@ -98,23 +138,117 @@ func Rebind(driver, query string) string {
 	var b strings.Builder
 	b.Grow(len(query) + 8)
 	arg := 1
-	inSingle := false
-	for i := 0; i < len(query); i++ {
+	for i := 0; i < len(query); {
 		ch := query[i]
-		if ch == '\'' {
-			inSingle = !inSingle
-			b.WriteByte(ch)
-			continue
-		}
-		if ch == '?' && !inSingle {
+		switch {
+		case ch == '\'' || ch == '"':
+			i = copySQLQuoted(query, i, &b)
+		case ch == '-' && i+1 < len(query) && query[i+1] == '-':
+			i = copySQLLineComment(query, i, &b)
+		case ch == '/' && i+1 < len(query) && query[i+1] == '*':
+			i = copySQLBlockComment(query, i, &b)
+		case ch == '$':
+			stop := dollarQuoteStop(query, i)
+			if stop > i {
+				b.WriteString(query[i:stop])
+				i = stop
+			} else {
+				b.WriteByte(ch)
+				i++
+			}
+		case ch == '?':
 			b.WriteByte('$')
 			b.WriteString(strconv.Itoa(arg))
 			arg++
-			continue
+			i++
+		default:
+			b.WriteByte(ch)
+			i++
 		}
-		b.WriteByte(ch)
 	}
 	return b.String()
+}
+
+func copySQLQuoted(query string, start int, b *strings.Builder) int {
+	quote := query[start]
+	b.WriteByte(quote)
+	for i := start + 1; i < len(query); {
+		b.WriteByte(query[i])
+		if query[i] == quote {
+			if i+1 < len(query) && query[i+1] == quote {
+				b.WriteByte(query[i+1])
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return len(query)
+}
+
+func copySQLLineComment(query string, start int, b *strings.Builder) int {
+	i := start
+	for i < len(query) && query[i] != '\n' {
+		b.WriteByte(query[i])
+		i++
+	}
+	return i
+}
+
+func copySQLBlockComment(query string, start int, b *strings.Builder) int {
+	depth := 0
+	for i := start; i < len(query); {
+		if i+1 < len(query) && query[i] == '/' && query[i+1] == '*' {
+			depth++
+			b.WriteString("/*")
+			i += 2
+			continue
+		}
+		if i+1 < len(query) && query[i] == '*' && query[i+1] == '/' {
+			depth--
+			b.WriteString("*/")
+			i += 2
+			if depth == 0 {
+				return i
+			}
+			continue
+		}
+		b.WriteByte(query[i])
+		i++
+	}
+	return len(query)
+}
+
+func dollarQuoteStop(query string, start int) int {
+	end := strings.IndexByte(query[start+1:], '$')
+	if end < 0 {
+		return start
+	}
+	tagEnd := start + 1 + end
+	tag := query[start : tagEnd+1]
+	for i := 1; i < len(tag)-1; i++ {
+		c := tag[i]
+		if i == 1 && !isDollarTagStart(c) {
+			return start
+		}
+		if i > 1 && !isDollarTagChar(c) {
+			return start
+		}
+	}
+	closeOffset := strings.Index(query[tagEnd+1:], tag)
+	if closeOffset < 0 {
+		return len(query)
+	}
+	return tagEnd + 1 + closeOffset + len(tag)
+}
+
+func isDollarTagStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isDollarTagChar(c byte) bool {
+	return isDollarTagStart(c) || c >= '0' && c <= '9'
 }
 
 // WithTx runs fn inside a transaction, rolling back on error or panic.

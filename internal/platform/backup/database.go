@@ -31,6 +31,7 @@ type Value struct {
 	Float  float64 `json:"f,omitempty"`
 	String string  `json:"s,omitempty"`
 	Bytes  []byte  `json:"b,omitempty"`
+	Bool   bool    `json:"bool,omitempty"`
 }
 
 func (d databaseDump) tableNames() []string {
@@ -117,10 +118,7 @@ func encodeValue(v any) (Value, error) {
 	case float64:
 		return Value{Type: "float", Float: x}, nil
 	case bool:
-		if x {
-			return Value{Type: "int", Int: 1}, nil
-		}
-		return Value{Type: "int", Int: 0}, nil
+		return Value{Type: "bool", Bool: x}, nil
 	case string:
 		return Value{Type: "string", String: x}, nil
 	case []byte:
@@ -144,6 +142,8 @@ func decodeValue(v Value) (any, error) {
 		return v.String, nil
 	case "bytes":
 		return v.Bytes, nil
+	case "bool":
+		return v.Bool, nil
 	default:
 		return nil, fmt.Errorf("unknown value type %q", v.Type)
 	}
@@ -241,6 +241,9 @@ func validateDumpShape(dump *databaseDump) error {
 }
 
 func validateDump(ctx context.Context, db *database.DB, dump databaseDump, manifest Manifest) error {
+	if dump.Driver != db.Driver || manifest.Driver != db.Driver {
+		return fmt.Errorf("%w: backup driver %q cannot be restored into %q", ErrIncompatibleSchema, dump.Driver, db.Driver)
+	}
 	if len(manifest.Tables) != len(dump.Tables) {
 		return fmt.Errorf("%w: table count differs", ErrIncompatibleSchema)
 	}

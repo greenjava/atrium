@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 	db := testutil.DB(t, append([]database.Migration{
 		{Module: "courses", Version: 1, Name: "stub", SQL: `CREATE TABLE courses (id TEXT PRIMARY KEY);`},
 	}, Migrations()...)...)
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO courses (id) VALUES (?)`, "course1"); err != nil {
+	if _, err := db.ExecContext(context.Background(), db.Rebind(`INSERT INTO courses (id) VALUES (?)`), "course1"); err != nil {
 		t.Fatal(err)
 	}
 	checker := checkerFunc(func(_ context.Context, p auth.Principal, courseID string) (courseaccess.CourseRef, error) {
@@ -186,7 +186,7 @@ func TestAnnouncementCascadesOnCourseDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.db.ExecContext(ctx, `DELETE FROM courses WHERE id = ?`, "course1"); err != nil {
+	if _, err := e.svc.db.ExecContext(ctx, e.svc.db.Rebind(`DELETE FROM courses WHERE id = ?`), "course1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Update(ctx, e.teacher, created.ID, UpdateInput{Title: &created.Title}); !errors.Is(err, ErrNotFound) {

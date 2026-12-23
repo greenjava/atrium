@@ -132,7 +132,7 @@ func TestRegisterLoginAndLookup(t *testing.T) {
 	}
 
 	var hash string
-	if err := db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, session.User.ID).Scan(&hash); err != nil {
+	if err := db.QueryRowContext(ctx, db.Rebind(`SELECT password_hash FROM users WHERE id = ?`), session.User.ID).Scan(&hash); err != nil {
 		t.Fatal(err)
 	}
 	if hash == "password123" || !strings.HasPrefix(hash, "$2") {
@@ -410,7 +410,7 @@ func TestRegisterWithInvitation(t *testing.T) {
 		t.Fatalf("expected invite_token validation error, got %v", err)
 	}
 	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE email = ?`, "carol@example.com").Scan(&count); err != nil {
+	if err := db.QueryRowContext(ctx, db.Rebind(`SELECT COUNT(*) FROM users WHERE email = ?`), "carol@example.com").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
@@ -496,8 +496,8 @@ func TestCleanupExpired(t *testing.T) {
 	}
 	// A second challenge row verifies cleanup of MFA challenges.
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO mfa_challenges (token_hash, user_id, expires_at, created_at)
-		 SELECT 'challenge-hash', id, ?, ? FROM users WHERE email = 'clean@example.com'`,
+		db.Rebind(`INSERT INTO mfa_challenges (token_hash, user_id, expires_at, created_at)
+		 SELECT 'challenge-hash', id, ?, ? FROM users WHERE email = 'clean@example.com'`),
 		now.Add(5*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}

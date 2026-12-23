@@ -60,7 +60,7 @@ func newEnv(t *testing.T) *env {
 	db := testutil.DB(t, append([]database.Migration{
 		{Module: "courses", Version: 1, Name: "stub", SQL: `CREATE TABLE courses (id TEXT PRIMARY KEY);`},
 	}, Migrations()...)...)
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO courses (id) VALUES (?)`, "course1"); err != nil {
+	if _, err := db.ExecContext(context.Background(), db.Rebind(`INSERT INTO courses (id) VALUES (?)`), "course1"); err != nil {
 		t.Fatal(err)
 	}
 	checker := checkerFunc(func(_ context.Context, p auth.Principal, courseID string) (courseaccess.CourseRef, error) {

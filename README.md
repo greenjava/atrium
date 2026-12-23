@@ -100,6 +100,10 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_ADDR` | `:8080` | Listen address |
 | `ATRIUM_DB_DRIVER` | `sqlite` | `sqlite` or `postgres` |
 | `ATRIUM_DB_DSN` | `atrium.db` | SQLite path or PostgreSQL DSN |
+| `ATRIUM_DB_MAX_OPEN_CONNS` | `25` | PostgreSQL max open connections (SQLite is always 1) |
+| `ATRIUM_DB_MAX_IDLE_CONNS` | `5` | PostgreSQL max idle connections |
+| `ATRIUM_DB_CONN_MAX_LIFETIME_MINUTES` | `30` | Max connection lifetime |
+| `ATRIUM_DB_CONN_MAX_IDLE_TIME_MINUTES` | `5` | Max connection idle time |
 | `ATRIUM_BCRYPT_COST` | `12` | bcrypt cost (4-31) |
 | `ATRIUM_SESSION_TTL_HOURS` | `720` | Session lifetime |
 | `ATRIUM_COOKIE_SECURE` | `false` | Set `Secure` on the session cookie (enable behind HTTPS) |
@@ -456,6 +460,8 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - Go formatting check, `go vet`, and `golangci-lint`;
 - Go unit and integration tests with the race detector (`go test -race ./...`);
 - HTTP end-to-end tests against a real SQLite database and full middleware;
+- the same module and HTTP suites against PostgreSQL 17 when
+  `ATRIUM_TEST_POSTGRES_DSN` is set (each test uses an isolated schema);
 - authorization matrix tests for every service action;
 - migration tests, including rollback of failed migrations;
 - architecture import-boundary tests;
@@ -468,7 +474,8 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 
 CI is split into focused quality jobs: `go-quality` (`gofmt`, `go mod tidy`
 check, `go vet`, `golangci-lint` with complexity, gosec, context and nil
-checks), `go-tests` (race tests with coverage artifact), `ts-quality` (Biome
+checks), `go-tests` (race tests with coverage artifact), `postgres-tests`
+(race suite against PostgreSQL 17 with isolated schemas), `ts-quality` (Biome
 check, TypeScript checks, build), `build-and-smoke` (single binary serving
 SPA, API and example plugins) and `security` (`govulncheck`, `npm audit`).
 
@@ -487,8 +494,12 @@ risk; they do not replace code review for security and business logic.
   Transactional emails (password reset, invitations) use SMTP when configured,
   otherwise they are logged to stderr for local development. Invitations are
   managed by owners from the admin page.
-- PostgreSQL support is implemented through the same dialect helper but CI
-  currently runs SQLite integration tests only.
+- PostgreSQL support is covered by the same migrations, services and HTTP
+  suite in CI against PostgreSQL 17; connection pooling is configurable via
+  `ATRIUM_DB_*` environment variables. Backups are portable across SQLite and
+  PostgreSQL hosts using the same driver, but restoring a dump into a
+  different database driver is rejected; PostgreSQL advisory locking is not
+  used for multi-instance migrations.
 - Validation messages returned in `error.fields` are English; the UI translates
   stable error codes, and field-level localization will come with the i18n
   server catalogs.
@@ -572,6 +583,6 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: additional widget slots, out-of-process plugins or PostgreSQL hardening.
+Near term: additional widget slots, out-of-process plugins or full-text search.
 
-Later: multi-tenant support, search, mobile PWA.
+Later: multi-tenant support, mobile PWA.

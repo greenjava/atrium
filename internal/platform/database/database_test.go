@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplitStatements(t *testing.T) {
@@ -38,6 +40,54 @@ func TestRebind(t *testing.T) {
 	}
 	if got := Rebind("postgres", "SELECT '?' WHERE a = ?"); got != "SELECT '?' WHERE a = $1" {
 		t.Fatalf("postgres rebind inside string wrong: %q", got)
+	}
+}
+
+func TestRebindQuotesCommentsAndDollarQuotes(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`SELECT * FROM "col?name" WHERE a = ?`, `SELECT * FROM "col?name" WHERE a = $1`},
+		{`SELECT 'it''s ?' , ? FROM t WHERE "quoted""?" = ?`, `SELECT 'it''s ?' , $1 FROM t WHERE "quoted""?" = $2`},
+		{"SELECT ? -- ? still comment\n, ? FROM t", "SELECT $1 -- ? still comment\n, $2 FROM t"},
+		{`SELECT /* ? /* nested ? */ ? */ ?, ?`, `SELECT /* ? /* nested ? */ ? */ $1, $2`},
+		{`SELECT $$?$$, $tag$?$tag$, ?`, `SELECT $$?$$, $tag$?$tag$, $1`},
+	}
+	for _, tc := range cases {
+		if got := Rebind("postgres", tc.in); got != tc.want {
+			t.Errorf("Rebind(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestOpenWithOptions(t *testing.T) {
+	ctx := context.Background()
+	if _, err := OpenWithOptions(ctx, "sqlite", filepath.Join(t.TempDir(), "x.db"), Options{MaxOpenConns: -1}); err == nil {
+		t.Fatal("expected negative pool option error")
+	}
+	if _, err := OpenWithOptions(ctx, "sqlite", filepath.Join(t.TempDir(), "x.db"), Options{MaxOpenConns: 2, MaxIdleConns: 3}); err == nil {
+		t.Fatal("expected idle > open error")
+	}
+	db, err := OpenWithOptions(ctx, "sqlite", filepath.Join(t.TempDir(), "pool.db"), Options{MaxOpenConns: 7, MaxIdleConns: 3})
+	if err != nil {
+		t.Fatalf("OpenWithOptions sqlite: %v", err)
+	}
+	defer db.Close()
+	if stats := db.Stats(); stats.MaxOpenConnections != 1 {
+		t.Fatalf("sqlite max open = %d, want 1", stats.MaxOpenConnections)
+	}
+	if dsn := os.Getenv("ATRIUM_TEST_POSTGRES_DSN"); dsn != "" {
+		pg, err := OpenWithOptions(ctx, "postgres", dsn, Options{
+			MaxOpenConns: 7, MaxIdleConns: 3, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: 30 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("OpenWithOptions postgres: %v", err)
+		}
+		defer pg.Close()
+		if stats := pg.Stats(); stats.MaxOpenConnections != 7 {
+			t.Fatalf("postgres max open = %d, want 7", stats.MaxOpenConnections)
+		}
 	}
 }
 

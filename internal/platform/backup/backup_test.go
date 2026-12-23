@@ -45,10 +45,44 @@ func testMigrations(extra ...database.Migration) []database.Migration {
 		CREATE TABLE children (
 			id TEXT PRIMARY KEY,
 			parent_id TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
-			data BLOB
+			data BYTEA
 		);`,
 	}
 	return append([]database.Migration{base}, extra...)
+}
+
+func TestRestoreRejectsDriverMismatch(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.DB(t, testMigrations()...)
+	cases := []struct {
+		name     string
+		driver   string
+		manifest string
+	}{
+		{"dump driver", "postgres", "postgres"},
+		{"manifest driver", db.Driver, "sqlite"},
+	}
+	if db.Driver == "postgres" {
+		cases[0].driver = "sqlite"
+		cases[0].manifest = "sqlite"
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dump := databaseDump{Driver: tc.driver}
+			manifest := Manifest{Driver: tc.manifest}
+			if err := validateDump(ctx, db, dump, manifest); !errors.Is(err, ErrIncompatibleSchema) {
+				t.Fatalf("expected incompatible schema error, got %v", err)
+			}
+		})
+	}
+	value, err := encodeValue(true)
+	if err != nil || value.Type != "bool" || !value.Bool {
+		t.Fatalf("encode bool: %+v err=%v", value, err)
+	}
+	decoded, err := decodeValue(value)
+	if err != nil || decoded != true {
+		t.Fatalf("decode bool: %v err=%v", decoded, err)
+	}
 }
 
 func TestCreateInspectAndRestoreRoundTrip(t *testing.T) {
@@ -60,7 +94,7 @@ func TestCreateInspectAndRestoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := source.ExecContext(ctx,
-		`INSERT INTO children (id, parent_id, data) VALUES ('c1', 'p1', ?)`, []byte{0x00, 0x01, 0xfe}); err != nil {
+		source.Rebind(`INSERT INTO children (id, parent_id, data) VALUES ('c1', 'p1', ?)`), []byte{0x00, 0x01, 0xfe}); err != nil {
 		t.Fatal(err)
 	}
 	sourceStore := newMemoryStore()
@@ -75,7 +109,7 @@ func TestCreateInspectAndRestoreRoundTrip(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	if manifest.Format != Format || manifest.FormatVersion != FormatVersion || manifest.AppVersion != "test" ||
-		manifest.Driver != "sqlite" || len(manifest.Files) != 2 || manifest.Files[0].Key != "doc-1" {
+		manifest.Driver != source.Driver || len(manifest.Files) != 2 || manifest.Files[0].Key != "doc-1" {
 		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
 	raw := archive.Bytes()

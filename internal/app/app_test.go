@@ -34,6 +34,7 @@ import (
 
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
+	"github.com/jwaechter/atrium/internal/platform/testutil"
 	"github.com/jwaechter/atrium/internal/platform/totp"
 )
 
@@ -235,10 +236,16 @@ func newTestServerWithConfig(t *testing.T, mailClient mailer.Mailer, mutate func
 			copyDir(t, filepath.Join("..", "..", "examples", "plugins", name), filepath.Join(pluginsDir, name))
 		}
 	}
+	dbDriver := "sqlite"
+	dbDSN := filepath.Join(t.TempDir(), "atrium.db")
+	if baseDSN := os.Getenv("ATRIUM_TEST_POSTGRES_DSN"); baseDSN != "" {
+		dbDriver = "postgres"
+		dbDSN = testutil.PostgresTestDSN(t, baseDSN)
+	}
 	cfg := config.Config{
 		Addr:             ":0",
-		DBDriver:         "sqlite",
-		DBDSN:            filepath.Join(t.TempDir(), "atrium.db"),
+		DBDriver:         dbDriver,
+		DBDSN:            dbDSN,
 		BcryptCost:       4,
 		SessionTTL:       time.Hour,
 		CookieSecure:     false,

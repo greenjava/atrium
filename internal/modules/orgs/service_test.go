@@ -187,7 +187,7 @@ func TestInvitationsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected invitation: %+v", inv)
 	}
 	var rawTokenCount int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM invitations WHERE token_hash = ?`, token).Scan(&rawTokenCount); err != nil {
+	if err := db.QueryRowContext(ctx, db.Rebind(`SELECT COUNT(*) FROM invitations WHERE token_hash = ?`), token).Scan(&rawTokenCount); err != nil {
 		t.Fatal(err)
 	}
 	if rawTokenCount != 0 {
@@ -228,7 +228,7 @@ func TestInvitationsLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE invitations SET expires_at = ? WHERE id = ?`,
+	if _, err := db.ExecContext(ctx, db.Rebind(`UPDATE invitations SET expires_at = ? WHERE id = ?`),
 		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), expired.ID); err != nil {
 		t.Fatal(err)
 	}

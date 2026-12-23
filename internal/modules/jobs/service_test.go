@@ -195,7 +195,7 @@ func TestSchedulesAndRecovery(t *testing.T) {
 		t.Fatalf("stale recovery run: %d %v", processed, err)
 	}
 	var status string
-	if err := db.QueryRowContext(ctx, `SELECT status FROM jobs WHERE id = ?`, staleID).Scan(&status); err != nil {
+	if err := db.QueryRowContext(ctx, db.Rebind(`SELECT status FROM jobs WHERE id = ?`), staleID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
 	if status != StatusSucceeded {

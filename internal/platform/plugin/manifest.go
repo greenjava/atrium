@@ -44,7 +44,9 @@ var (
 	allowedCapabilities = map[string]bool{
 		"events":  true,
 		"storage": true,
+		"http":    true,
 	}
+	httpHostPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
 
 // Action is an HTTP-invocable plugin action declared in the manifest.
@@ -73,17 +75,18 @@ type Setting struct {
 
 // Manifest describes a plugin and the capabilities it requests.
 type Manifest struct {
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	Description  string         `json:"description"`
-	Version      string         `json:"version"`
-	APIVersion   int            `json:"api_version"`
-	Entrypoint   string         `json:"entrypoint,omitempty"`
-	Capabilities []string       `json:"capabilities,omitempty"`
-	Events       []string       `json:"events,omitempty"`
-	Actions      []Action       `json:"actions,omitempty"`
-	Settings     []Setting      `json:"settings,omitempty"`
-	Config       map[string]any `json:"config,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Version       string         `json:"version"`
+	APIVersion    int            `json:"api_version"`
+	Entrypoint    string         `json:"entrypoint,omitempty"`
+	Capabilities  []string       `json:"capabilities,omitempty"`
+	Events        []string       `json:"events,omitempty"`
+	Actions       []Action       `json:"actions,omitempty"`
+	Settings      []Setting      `json:"settings,omitempty"`
+	HTTPAllowlist []string       `json:"http_allowlist,omitempty"`
+	Config        map[string]any `json:"config,omitempty"`
 }
 
 // LoadManifest reads and validates plugin.json from dir.
@@ -160,6 +163,9 @@ func ValidateManifest(m Manifest, dir string) error {
 		}
 		capSet[cap] = true
 	}
+	if err := validateHTTPAllowlist(m.HTTPAllowlist, capSet["http"]); err != nil {
+		return err
+	}
 
 	if len(m.Events) > 0 && !capSet["events"] {
 		return errors.New("events declared without the \"events\" capability")
@@ -192,6 +198,29 @@ func ValidateManifest(m Manifest, dir string) error {
 		seenActions[action.Name] = true
 	}
 	return validateSettings(m.Settings)
+}
+
+func validateHTTPAllowlist(allowlist []string, capability bool) error {
+	if len(allowlist) > 50 {
+		return errors.New("too many http_allowlist entries (max 50)")
+	}
+	seen := map[string]bool{}
+	for _, pattern := range allowlist {
+		if len(pattern) > 253 || !httpHostPattern.MatchString(pattern) {
+			return fmt.Errorf("invalid http_allowlist entry %q", pattern)
+		}
+		if seen[pattern] {
+			return fmt.Errorf("duplicate http_allowlist entry %q", pattern)
+		}
+		seen[pattern] = true
+	}
+	if len(allowlist) > 0 && !capability {
+		return errors.New("http_allowlist declared without the \"http\" capability")
+	}
+	if capability && len(allowlist) == 0 {
+		return errors.New("http capability requires a non-empty \"http_allowlist\"")
+	}
+	return nil
 }
 
 func validateSettings(settings []Setting) error {

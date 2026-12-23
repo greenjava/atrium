@@ -4931,7 +4931,7 @@ components:
           type: array
           items:
             type: string
-          description: 'Supported capabilities: events, storage'
+          description: 'Supported capabilities: events, storage, http'
         events:
           type: array
           items:
@@ -4950,6 +4950,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PluginSetting'
+        http_allowlist:
+          type: array
+          items:
+            type: string
+          description: Allowed hostnames (exact or *.wildcard) for the http capability
         config:
           type: object
           additionalProperties: true

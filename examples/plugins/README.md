@@ -10,12 +10,13 @@ Two example WebAssembly plugins are provided. Each directory contains:
 |---|---|
 | `study-tips` | Authenticated HTTP action with no capabilities and a `default_locale` setting (`GET /api/v1/plugins/study-tips/actions/tip?lang=fr`) |
 | `course-journal` | Event subscriptions (`events`) and sandboxed per-plugin storage (`storage`) at `/data`, read back through the `summary` action |
+| `http-client` | Allowlisted outbound HTTP through the `http` capability and `atrium.http_request` host import (`GET /api/v1/plugins/http-client/actions/fetch?url=https://api.example.com/data`) |
 
 ## Install the examples locally
 
 ```bash
 mkdir -p plugins
-cp -r examples/plugins/study-tips examples/plugins/course-journal plugins/
+cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client plugins/
 ./bin/atrium plugins list
 ./bin/atrium serve
 ```
@@ -32,7 +33,12 @@ mounted as `/data`.
 # after signing in with a browser session cookie and CSRF token:
 curl -s -b cookies.txt http://localhost:8080/api/v1/plugins/study-tips/actions/tip?lang=fr
 curl -s -b cookies.txt http://localhost:8080/api/v1/plugins/course-journal/actions/summary
+curl -s -b cookies.txt "http://localhost:8080/api/v1/plugins/http-client/actions/fetch?url=https://api.example.com/data"
 ```
+
+The `http-client` example only permits `api.example.com` and `*.example.org`
+by default; update its `http_allowlist` in `plugin.json` and reload plugins to
+target another host.
 
 ## Plugin invocation contract
 
@@ -100,6 +106,55 @@ For `POST` actions, `request.body` contains the parsed JSON request body. A
 plugin action must print a valid JSON value (object or array) to stdout;
 empty output is treated as `{}`. A non-zero exit code or invalid JSON produces
 a `502 plugin.execution_failed` / `plugin.invalid_output` API error.
+
+## Outbound HTTP (`http` capability)
+
+A plugin that declares `"capabilities": ["http"]` must also declare
+`"http_allowlist": ["api.example.com", "*.example.org"]` (lowercase hostnames
+or `*.` wildcard subdomains). It can import a host function from the `atrium`
+module:
+
+```wat
+(import "atrium" "http_request"
+  (func $http_request (param i32 i32 i32 i32) (result i32)))
+```
+
+In Go (WASI preview 1):
+
+```go
+//go:wasmimport atrium http_request
+//go:noescape
+func httpRequest(reqPtr, reqLen, respPtr, respCap uint32) int32
+```
+
+Pass a UTF-8 JSON request buffer and a response buffer in linear memory:
+
+```json
+{"method": "GET", "url": "https://api.example.com/data",
+ "headers": {"Accept": "application/json"}, "body": "optional"}
+```
+
+`method` defaults to `GET` and may be `GET`, `HEAD`, `POST`, `PUT`, `PATCH`
+or `DELETE`; `headers` is an optional object of string values; `body` is an
+optional UTF-8 string (max 64 KiB). Hop-by-hop headers (`Host`, `Connection`,
+`Content-Length`, `Transfer-Encoding`, `Upgrade`, `Trailer`, `TE`, `Keep-Alive`,
+proxy headers) are rejected. The URL must be `http(s)`, must not contain
+credentials, and its hostname must match `http_allowlist`; resolved addresses
+must be public (loopback, private, link-local, CGNAT, multicast, documentation
+and reserved ranges are denied). Redirects are returned as-is (not followed)
+and proxies are disabled.
+
+On success the host writes a JSON object to the response buffer and returns
+the number of bytes written:
+
+```json
+{"status": 200, "headers": {"Content-Type": ["application/json"]}, "body": "..."}
+```
+
+On failure it returns a negative code: `-1` invalid arguments, `-2` invalid
+request, `-3` denied by allowlist/address policy, `-4` upstream request failed,
+`-5` response too large (bodies over 256 KiB or encoded response over 1 MiB).
+The call shares the plugin invocation timeout (default 3 seconds).
 
 ## Rebuild the examples
 

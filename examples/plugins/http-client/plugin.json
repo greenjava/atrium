@@ -1,0 +1,16 @@
+{
+  "id": "http-client",
+  "name": "HTTP Client",
+  "description": "Calls allowlisted HTTP endpoints through the sandboxed host HTTP bridge.",
+  "version": "0.1.0",
+  "api_version": 1,
+  "entrypoint": "plugin.wasm",
+  "capabilities": ["http"],
+  "http_allowlist": ["api.example.com", "*.example.org"],
+  "actions": [
+    {
+      "name": "fetch",
+      "description": "Fetch an allowlisted URL (?url=..., optional ?method= and ?body=) through the host HTTP bridge."
+    }
+  ]
+}

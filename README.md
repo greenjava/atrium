@@ -34,7 +34,8 @@ The first milestone implements the core platform:
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
-  event hooks, administrator settings and live reload, plus example plugins;
+  event hooks, administrator settings, live reload and an allowlisted
+  outbound HTTP bridge, plus example plugins;
 - an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
@@ -224,15 +225,17 @@ plugins/
 ```
 
 The manifest declares the plugin id, version, host API version, capabilities
-(`events`, `storage`), subscribed events, HTTP-invocable actions, a read-only
-`config` map and optional editable `settings` (`string`, `secret`, `boolean`,
-`number` or `select`, with label, description, default, required flag,
-options and max length). Plugins run in a wazero sandbox: no network access,
-no filesystem except their own `plugin-data/<id>` directory mounted as `/data`
-when `storage` is granted, a 64 MiB memory limit, a per-call timeout, bounded
-input/output and serialized per-plugin execution. Event plugins receive domain
-events such as `course.created`, `course.deleted` and `user.registered`.
-Authenticated users can invoke actions through:
+(`events`, `storage`, `http`), subscribed events, HTTP-invocable actions, a
+read-only `config` map, optional editable `settings` (`string`, `secret`,
+`boolean`, `number` or `select`, with label, description, default, required
+flag, options and max length) and, for the `http` capability, a required
+`http_allowlist` of exact hostnames or `*.example.com` wildcard subdomains.
+Plugins run in a wazero sandbox: no raw network access, no filesystem except
+their own `plugin-data/<id>` directory mounted as `/data` when `storage` is
+granted, a 64 MiB memory limit, a per-call timeout, bounded input/output and
+serialized per-plugin execution. Event plugins receive domain events such as
+`course.created`, `course.deleted` and `user.registered`. Authenticated users
+can invoke actions through:
 
 ```text
 GET|POST /api/v1/plugins/{id}/actions/{action}
@@ -254,9 +257,23 @@ metadata. Settings can be edited per plugin in the admin page. Invalid plugins
 are reported in `atrium plugins list` and `/api/v1/plugins` with status
 `invalid` and do not prevent the server from starting. Reload rescans the
 directory, compiles new plugins, unloads removed ones and preserves stored
-settings. Two examples are provided in
-[`examples/plugins/`](examples/plugins/README.md): `study-tips` (action only)
-and `course-journal` (events + storage). The invocation contract is documented
+settings.
+
+Plugins with the `http` capability import the host module
+`atrium.http_request(req_ptr, req_len, resp_ptr, resp_cap) -> i32` (WASM
+linear-memory pointers). The host parses a JSON request (`method`, `url`,
+optional `headers` map and `body`), checks the hostname against
+`http_allowlist`, resolves it and rejects loopback, private, link-local,
+multicast, CGNAT, documentation and reserved addresses before dialing the
+validated IP. Redirects are not followed, proxies are disabled, requests time
+out with the plugin call timeout, request bodies are capped at 64 KiB and
+response bodies at 256 KiB (JSON response payload up to 1 MiB). The host
+returns JSON `{"status":200,"headers":{...},"body":"..."}` or a negative error
+code (`-1` arguments, `-2` invalid request, `-3` denied, `-4` upstream error,
+`-5` too large). Three examples are provided in
+[`examples/plugins/`](examples/plugins/README.md): `study-tips` (action +
+setting), `course-journal` (events + storage) and `http-client` (allowlisted
+outbound HTTP). The invocation contract is documented
 in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
 rationale in [`docs/adr/0004-wasm-plugins.md`](docs/adr/0004-wasm-plugins.md).
 
@@ -339,7 +356,7 @@ internal/modules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
   audit               audit event storage and read API
-  plugins             plugin listing and action HTTP endpoints
+  plugins             plugin listing, actions, settings and reload endpoints
 examples/plugins      example WASM plugins (source + built plugin.wasm)
 web                   React + TypeScript SPA (embedded via go:embed)
 api/openapi.yaml      REST contract
@@ -407,11 +424,14 @@ risk; they do not replace code review for security and business logic.
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
-- Plugins have no outbound network capability, no database access, no signed
-  bundle verification and no WASM UI widgets yet. Only the `events` and
-  `storage` capabilities exist in API v1; plugin settings are instance-wide
-  (not per organization) and apply to actions and events. The admin page can
-  reload plugins and edit settings; no plugin action invocation UI is provided.
+- Plugins have no raw socket access, no database access, no signed bundle
+  verification and no WASM UI widgets yet. Opt-in outbound HTTP is restricted
+  to manifest `http_allowlist` hosts and public IP addresses, does not follow
+  redirects, disables proxies and does not provide a cookie jar; WebSockets,
+  streaming bodies and DNS-over-HTTPS hosts still follow the same public-IP
+  checks. Plugin settings are instance-wide (not per organization) and apply
+  to actions and events. The admin page can reload plugins and edit settings;
+  no plugin action invocation UI is provided.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
 - Webhook subscriptions are organization-wide, target http(s) URLs, sign
@@ -467,7 +487,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: signed plugin bundles and outbound HTTP capability with allowlists, or richer SCORM sequencing.
+Near term: signed plugin bundles or richer SCORM sequencing.
 
 Later: WASM UI widgets, out-of-process plugins, PostgreSQL hardening,
 multi-tenant support, search, mobile PWA.

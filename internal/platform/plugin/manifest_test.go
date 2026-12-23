@@ -52,6 +52,20 @@ func TestLoadManifestValid(t *testing.T) {
 	}
 }
 
+func TestLoadManifestHTTPAllowlist(t *testing.T) {
+	dir := writeTestPlugin(t, map[string]string{
+		"plugin.json": `{"id":"http-plugin","name":"HTTP","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["api.example.com","*.example.org"]}`,
+		"plugin.wasm": "x",
+	})
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	if len(m.HTTPAllowlist) != 2 || m.HTTPAllowlist[0] != "api.example.com" || m.HTTPAllowlist[1] != "*.example.org" {
+		t.Fatalf("unexpected allowlist: %+v", m.HTTPAllowlist)
+	}
+}
+
 func TestLoadManifestSettings(t *testing.T) {
 	manifest := `{
   "id": "settings-plugin",
@@ -182,6 +196,31 @@ func TestLoadManifestRejectsInvalid(t *testing.T) {
 			"duplicate action",
 			`{"id":"p","name":"P","version":"1","api_version":1,"actions":[{"name":"a"},{"name":"a"}]}`,
 			"duplicate action",
+		},
+		{
+			"http capability without allowlist",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"]}`,
+			"non-empty",
+		},
+		{
+			"http allowlist without capability",
+			`{"id":"p","name":"P","version":"1","api_version":1,"http_allowlist":["api.example.com"]}`,
+			"without the \"http\" capability",
+		},
+		{
+			"invalid http allowlist entry",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["https://api.example.com"]}`,
+			"invalid http_allowlist entry",
+		},
+		{
+			"uppercase http allowlist entry",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["API.example.com"]}`,
+			"invalid http_allowlist entry",
+		},
+		{
+			"duplicate http allowlist entry",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["api.example.com","api.example.com"]}`,
+			"duplicate http_allowlist entry",
 		},
 		{
 			"duplicate setting",

@@ -61,6 +61,7 @@ type Runtime struct {
 	timeout  time.Duration
 	logger   *slog.Logger
 	wasm     wazero.Runtime
+	http     *httpGateway
 	mu       sync.RWMutex
 	entries  []*entry
 	loaded   map[string]*entry
@@ -73,6 +74,7 @@ type entry struct {
 	dir      string
 	dataDir  string
 	storage  bool
+	http     bool
 	mu       sync.Mutex
 }
 
@@ -158,7 +160,12 @@ func Load(ctx context.Context, opts Options) (*Runtime, error) {
 		timeout:  opts.Timeout,
 		logger:   opts.Logger,
 		wasm:     wasmRuntime,
+		http:     newHTTPGateway(),
 		settings: map[string]map[string]any{},
+	}
+	if err := rt.registerHostFunctions(ctx); err != nil {
+		_ = wasmRuntime.Close(ctx)
+		return nil, err
 	}
 
 	entries, loaded, err := rt.scan(ctx)
@@ -232,9 +239,13 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 	}
 
 	storage := false
+	outboundHTTP := false
 	for _, cap := range manifest.Capabilities {
-		if cap == "storage" {
+		switch cap {
+		case "storage":
 			storage = true
+		case "http":
+			outboundHTTP = true
 		}
 	}
 	dataDir := filepath.Join(r.dataDir, manifest.ID)
@@ -254,6 +265,7 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 		dir:      pluginDir,
 		dataDir:  dataDir,
 		storage:  storage,
+		http:     outboundHTTP,
 	}
 	*entries = append(*entries, e)
 	loaded[manifest.ID] = e
@@ -446,6 +458,9 @@ func (r *Runtime) invoke(ctx context.Context, e *entry, input []byte, args ...st
 
 	callCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+	if e.http {
+		callCtx = context.WithValue(callCtx, httpPolicyKey{}, e.info.HTTPAllowlist)
+	}
 
 	stdout := newLimitBuffer(maxOutputBytes)
 	stderr := newLimitBuffer(maxStderrBytes)

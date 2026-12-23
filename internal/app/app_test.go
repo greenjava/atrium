@@ -779,6 +779,37 @@ func TestPluginSettingsAdminAndReloadFlow(t *testing.T) {
 	expectStatus(t, summary, http.StatusOK)
 }
 
+func TestPluginHTTPCapability(t *testing.T) {
+	server, _ := newTestServerWithPlugins(t, "http-client")
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	list := alice.get("/api/v1/plugins")
+	expectStatus(t, list, http.StatusOK)
+	plugins, _ := list.data["plugins"].([]any)
+	if len(plugins) != 1 {
+		t.Fatalf("expected http-client plugin: %s", list.raw)
+	}
+	info := plugins[0].(map[string]any)
+	if info["id"] != "http-client" || info["status"] != "loaded" {
+		t.Fatalf("unexpected plugin info: %s", list.raw)
+	}
+	allowlist, _ := info["http_allowlist"].([]any)
+	if len(allowlist) != 2 {
+		t.Fatalf("missing http_allowlist: %s", list.raw)
+	}
+
+	denied := alice.get("/api/v1/plugins/http-client/actions/fetch?url=https://example.com/data")
+	expectStatus(t, denied, http.StatusBadGateway)
+	if code := errorCode(t, denied); code != "plugin.execution_failed" {
+		t.Fatalf("unexpected error code: %q", code)
+	}
+}
+
 func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	server, _ := newTestServer(t)
 	alice := newTestClient(t, server.URL)

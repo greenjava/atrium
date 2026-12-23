@@ -27,3 +27,9 @@ type CourseRef struct {
 type Checker interface {
 	CheckAccess(ctx context.Context, p auth.Principal, courseID string) (CourseRef, error)
 }
+
+// CourseLister enumerates courses visible to a principal. It is optional on
+// Checker implementations and used by cross-module search scoping.
+type CourseLister interface {
+	AccessibleCourses(ctx context.Context, p auth.Principal) ([]CourseRef, error)
+}

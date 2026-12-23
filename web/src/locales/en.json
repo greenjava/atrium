@@ -580,5 +580,27 @@
   },
   "widgets": {
     "region": "Plugin widgets"
+  },
+  "search": {
+    "title": "Search",
+    "subtitle": "Find courses, resources, assignments, quizzes, files and more.",
+    "placeholder": "Search courses, assignments, files…",
+    "placeholderShort": "Search…",
+    "submit": "Search",
+    "hint": "Enter at least 2 characters.",
+    "resultsCount": "{count} results",
+    "empty": "No results for “{query}”.",
+    "courseIn": "in {course}",
+    "types": {
+      "course": "Course",
+      "resource": "Resource",
+      "announcement": "Announcement",
+      "assignment": "Assignment",
+      "quiz": "Quiz",
+      "discussion": "Discussion",
+      "file": "File",
+      "scorm": "SCORM package",
+      "event": "Event"
+    }
   }
 }

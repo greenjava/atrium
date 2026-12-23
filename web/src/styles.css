@@ -1045,3 +1045,40 @@ a:focus-visible {
   background: var(--danger-soft);
   color: var(--danger);
 }
+
+.topbar-search input {
+  width: 180px;
+}
+
+.search-form {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.search-form input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.search-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.search-result-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.search-result-title {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+
+.search-snippet {
+  margin: 0;
+}

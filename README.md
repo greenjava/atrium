@@ -19,6 +19,7 @@ The first milestone implements the core platform:
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
 - question bank with multiple-choice and short-answer questions, optional question images, partial credit, pass scores, review modes and auto-graded attempts;
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
+- cross-module content search over accessible courses, resources, announcements, assignments, quizzes, discussions, files, calendar events and SCORM packages;
 - SCORM package import, multi-SCO table-of-contents navigation, authenticated content serving and a SCORM 1.2/2004 runtime API with per-item CMI persistence, resume and attempt roll-up;
 - LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint, launch UI, Deep Linking content selection, NRPS membership sync and AGS assignment line items/score passback;
 - in-app notifications with unread badge, email delivery preferences, course activity
@@ -436,6 +437,7 @@ internal/modules
   quizzes             question banks, QCM, attempts and auto-grading
   audit               audit event storage and read API
   plugins             plugin listing, actions, settings and reload endpoints
+  search              cross-module content search aggregation
 examples/plugins      example WASM plugins (source + built plugin.wasm)
 web                   React + TypeScript SPA (embedded via go:embed)
 api/openapi.yaml      REST contract
@@ -525,6 +527,12 @@ risk; they do not replace code review for security and business logic.
   no plugin action invocation UI is provided.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- Search uses portable case-insensitive substring matching (`LOWER(...) LIKE`)
+  across titles, summaries/descriptions and a few text fields, with simple
+  exact/prefix/contains ranking, a 2–100 character query range and a maximum
+  of 50 results. It respects course access and group restrictions but does
+  not search inside uploaded file contents, provide stemming/full-text
+  indexing, typo tolerance, category filters or plugin-provided results yet.
 - Webhook subscriptions are organization-wide, target http(s) URLs, sign
   payloads with `X-Atrium-Signature: sha256=...`, retry up to 5 attempts with
   backoff and keep a delivery log; per-webhook filtering beyond event patterns
@@ -583,6 +591,6 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: additional widget slots, out-of-process plugins or full-text search.
+Near term: additional widget slots, out-of-process plugins or full-text search indexing.
 
 Later: multi-tenant support, mobile PWA.

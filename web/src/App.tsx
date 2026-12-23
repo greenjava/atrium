@@ -20,6 +20,7 @@ import { QuizzesPage } from './pages/QuizzesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { ScormPage } from './pages/ScormPage';
+import { SearchPage } from './pages/SearchPage';
 
 export default function App() {
   const { t } = useI18n();
@@ -90,6 +91,7 @@ export default function App() {
         <Route path="courses/:id/reports" element={<ReportsPage />} />
         <Route path="courses/:id/scorm" element={<ScormPage />} />
         <Route path="courses/:id/lti" element={<LtiPage />} />
+        <Route path="search" element={<SearchPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route

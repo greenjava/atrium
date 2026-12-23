@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { type FormEvent, useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, type MeResponse } from '../api';
 import { type Lang, useI18n } from '../i18n';
 
@@ -11,6 +11,23 @@ interface ShellProps {
 export function Shell({ me, onLogout }: ShellProps) {
   const { t, lang, setLang } = useI18n();
   const [unread, setUnread] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.pathname === '/search') {
+      setSearchQuery(new URLSearchParams(location.search).get('q') ?? '');
+    }
+  }, [location]);
+
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      navigate(`/search?q=${encodeURIComponent(trimmed)}`);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -58,6 +75,16 @@ export function Shell({ me, onLogout }: ShellProps) {
             </NavLink>
           </nav>
           <div className="topbar-actions">
+            <form className="topbar-search" onSubmit={submitSearch}>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t('search.placeholderShort')}
+                aria-label={t('search.title')}
+                maxLength={100}
+              />
+            </form>
             <label className="lang-select">
               <span className="sr-only">{t('nav.language')}</span>
               <select

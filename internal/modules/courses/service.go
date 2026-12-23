@@ -294,6 +294,22 @@ func (s *Service) List(ctx context.Context, p auth.Principal) ([]CourseSummary, 
 	return out, nil
 }
 
+// AccessibleCourses implements courseaccess.CourseLister for search scoping.
+func (s *Service) AccessibleCourses(ctx context.Context, p auth.Principal) ([]courseaccess.CourseRef, error) {
+	summaries, err := s.List(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]courseaccess.CourseRef, 0, len(summaries))
+	for _, summary := range summaries {
+		out = append(out, courseaccess.CourseRef{
+			ID: summary.ID, OrgID: summary.OrgID, Title: summary.Title,
+			CanManage: summary.CanManage, Enrolled: summary.Enrolled,
+		})
+	}
+	return out, nil
+}
+
 // Create creates a course with a default section.
 func (s *Service) Create(ctx context.Context, p auth.Principal, in CreateCourseInput) (Detail, error) {
 	if !authz.Can(p.Role, authz.CapCoursesCreate) {

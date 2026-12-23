@@ -334,6 +334,22 @@ export interface WidgetElement {
   tone?: string;
 }
 
+export interface SearchResult {
+  type: string;
+  id: string;
+  title: string;
+  snippet?: string;
+  url: string;
+  course_id?: string;
+  course_title?: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  results: SearchResult[];
+  count: number;
+}
+
 export interface PluginWidget {
   plugin_id: string;
   plugin_name: string;
@@ -1309,6 +1325,8 @@ export const api = {
     request<{ deep_links: LtiDeepLink[] }>(`/courses/${courseId}/lti/deep-links`),
   adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
+  search: (query: string, limit = 20) =>
+    request<SearchResponse>(`/search?q=${encodeURIComponent(query)}&limit=${limit}`),
   getDashboardWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/dashboard'),
   getCourseWidgets: (courseId: string) =>
     request<{ widgets: PluginWidget[] }>(`/courses/${courseId}/widgets`),

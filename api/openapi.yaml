@@ -4017,6 +4017,48 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /search:
+    get:
+      summary: Search across accessible courses and course content
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Ranked search results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, results, count]
+                properties:
+                  query:
+                    type: string
+                  count:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SearchResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
   /widgets/dashboard:
     get:
       summary: Render loaded plugin widgets for the dashboard slot
@@ -5039,6 +5081,25 @@ components:
           additionalProperties:
             type: boolean
           description: Secret setting keys with a stored value; secret values are never returned.
+    SearchResult:
+      type: object
+      required: [type, id, title, url]
+      properties:
+        type:
+          type: string
+          enum: [course, resource, announcement, assignment, quiz, discussion, file, scorm, event]
+        id:
+          type: string
+        title:
+          type: string
+        snippet:
+          type: string
+        url:
+          type: string
+        course_id:
+          type: string
+        course_title:
+          type: string
     PluginWidgetDeclaration:
       type: object
       required: [id, slot, action]

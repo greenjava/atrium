@@ -355,7 +355,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion", "scim", "webhooks"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion", "scim", "webhooks", "search"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -911,6 +911,189 @@ func TestPluginWidgetsFlow(t *testing.T) {
 	expectStatus(t, missing, http.StatusNotFound)
 	if code := errorCode(t, missing); code != "course_not_found" {
 		t.Fatalf("unexpected missing course code: %q", code)
+	}
+}
+
+func TestGlobalSearchFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	anon := newTestClient(t, server.URL)
+	expectStatus(t, anon.get("/api/v1/search?q=graph"), http.StatusUnauthorized)
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	meBob := bob.get("/api/v1/auth/me")
+	bobID, _ := meBob.data["user"].(map[string]any)["id"].(string)
+	charlie := newTestClient(t, server.URL)
+	regCharlie := charlie.post("/api/v1/auth/register", map[string]any{
+		"email": "charlie@example.com", "password": "password123", "display_name": "Charlie",
+	})
+	expectStatus(t, regCharlie, http.StatusCreated)
+	charlie.setCSRF(regCharlie)
+
+	course := alice.post("/api/v1/courses", map[string]any{
+		"title": "Algorithms", "summary": "Sorting and graphs",
+	})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	detail := alice.get("/api/v1/courses/" + courseID)
+	expectStatus(t, detail, http.StatusOK)
+	sections, _ := detail.data["sections"].([]any)
+	sectionID := sections[0].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/resources", map[string]any{
+		"section_id": sectionID, "type": "page", "title": "Graph notes", "content": "Euler paths and BFS",
+	}), http.StatusCreated)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/announcements", map[string]any{
+		"title": "Graph homework", "body": "Read BFS and DFS before class",
+	}), http.StatusCreated)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Graph traversal", "description": "Implement breadth-first search", "max_score": 20,
+	}), http.StatusCreated)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{
+		"title": "Graph quiz", "description": "Shortest path questions",
+	}), http.StatusCreated)
+	forum := alice.post("/api/v1/courses/"+courseID+"/forums", map[string]any{
+		"title": "Algorithms forum", "description": "",
+	})
+	expectStatus(t, forum, http.StatusCreated)
+	forumID, _ := forum.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/forums/"+forumID+"/discussions", map[string]any{
+		"title": "Graph theory", "body": "Share graph resources",
+	}), http.StatusCreated)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/calendar/events", map[string]any{
+		"title": "Graph review", "description": "Review graph algorithms",
+		"starts_at": "2026-12-28T10:00:00Z",
+	}), http.StatusCreated)
+	var fileBuf bytes.Buffer
+	fileForm := multipart.NewWriter(&fileBuf)
+	filePart, err := fileForm.CreateFormFile("file", "graph-handout.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = filePart.Write([]byte("graph handout contents"))
+	_ = fileForm.WriteField("title", "Graph handout")
+	_ = fileForm.WriteField("description", "Printable graph exercises")
+	if err := fileForm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fileReq, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/courses/"+courseID+"/files", &fileBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileReq.Header.Set("Content-Type", fileForm.FormDataContentType())
+	fileReq.Header.Set("X-CSRF-Token", alice.csrf)
+	fileResp, err := alice.client.Do(fileReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = fileResp.Body.Close()
+	if fileResp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload course file status = %d", fileResp.StatusCode)
+	}
+
+	// Validation and limit handling.
+	missing := bob.get("/api/v1/search?q=")
+	expectStatus(t, missing, http.StatusBadRequest)
+	if fields := errorFields(t, missing); fields["q"] == nil {
+		t.Fatalf("missing q field error: %s", missing.raw)
+	}
+	tooShort := bob.get("/api/v1/search?q=a")
+	expectStatus(t, tooShort, http.StatusBadRequest)
+	badLimit := bob.get("/api/v1/search?q=graph&limit=0")
+	expectStatus(t, badLimit, http.StatusBadRequest)
+	if fields := errorFields(t, badLimit); fields["limit"] == nil {
+		t.Fatalf("missing limit field error: %s", badLimit.raw)
+	}
+	tooMany := bob.get("/api/v1/search?q=graph&limit=51")
+	expectStatus(t, tooMany, http.StatusBadRequest)
+	limited := bob.get("/api/v1/search?q=graph&limit=2")
+	expectStatus(t, limited, http.StatusOK)
+	if results, _ := limited.data["results"].([]any); len(results) != 2 {
+		t.Fatalf("expected 2 limited results: %s", limited.raw)
+	}
+	empty := bob.get("/api/v1/search?q=zzzznotfound")
+	expectStatus(t, empty, http.StatusOK)
+	if results, ok := empty.data["results"].([]any); !ok || len(results) != 0 {
+		t.Fatalf("expected empty result array: %s", empty.raw)
+	}
+
+	// Enrolled student sees every matching accessible type.
+	search := bob.get("/api/v1/search?q=graph&limit=50")
+	expectStatus(t, search, http.StatusOK)
+	if search.data["query"] != "graph" || search.data["count"] == float64(0) {
+		t.Fatalf("unexpected search envelope: %s", search.raw)
+	}
+	results, _ := search.data["results"].([]any)
+	types := map[string]int{}
+	courseTitles := map[string]string{}
+	for _, entry := range results {
+		obj := entry.(map[string]any)
+		resultType, _ := obj["type"].(string)
+		types[resultType]++
+		if title, ok := obj["course_title"].(string); ok {
+			courseTitles[resultType] = title
+		}
+		if url, _ := obj["url"].(string); !strings.HasPrefix(url, "/") {
+			t.Fatalf("invalid result url: %+v", obj)
+		}
+	}
+	for _, want := range []string{"course", "resource", "announcement", "assignment", "quiz", "discussion", "event", "file"} {
+		if types[want] == 0 {
+			t.Errorf("missing result type %q: %s", want, search.raw)
+		}
+		if courseTitles[want] != "Algorithms" {
+			t.Errorf("result type %q has course title %q", want, courseTitles[want])
+		}
+	}
+
+	// Unenrolled student cannot see course content in search.
+	hidden := charlie.get("/api/v1/search?q=graph&limit=50")
+	expectStatus(t, hidden, http.StatusOK)
+	if results, _ := hidden.data["results"].([]any); len(results) != 0 {
+		t.Fatalf("unenrolled student saw results: %s", hidden.raw)
+	}
+
+	// Group-restricted assignments are hidden from students outside the group.
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "charlie@example.com", "role": "student",
+	}), http.StatusCreated)
+	group := alice.post("/api/v1/courses/"+courseID+"/groups", map[string]any{
+		"name": "Graph group", "description": "",
+	})
+	expectStatus(t, group, http.StatusCreated)
+	groupID, _ := group.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/groups/"+groupID+"/members", map[string]any{
+		"user_ids": []string{bobID},
+	}), http.StatusOK)
+	restricted := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Secret graph challenge", "description": "Only for the graph group", "max_score": 10,
+	})
+	expectStatus(t, restricted, http.StatusCreated)
+	restrictedID, _ := restricted.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/courses/"+courseID+"/group-restrictions", map[string]any{
+		"content_type": "assignment", "content_id": restrictedID, "group_ids": []string{groupID},
+	}), http.StatusOK)
+	bobSecret := bob.get("/api/v1/search?q=secret%20graph")
+	expectStatus(t, bobSecret, http.StatusOK)
+	if !strings.Contains(string(bobSecret.raw), `"Secret graph challenge"`) {
+		t.Fatalf("group member should see restricted assignment: %s", bobSecret.raw)
+	}
+	charlieSecret := charlie.get("/api/v1/search?q=secret%20graph")
+	expectStatus(t, charlieSecret, http.StatusOK)
+	if strings.Contains(string(charlieSecret.raw), `"Secret graph challenge"`) {
+		t.Fatalf("non-member should not see restricted assignment: %s", charlieSecret.raw)
 	}
 }
 

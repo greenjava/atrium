@@ -30,6 +30,7 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/reports"
 	"github.com/jwaechter/atrium/internal/modules/scim"
 	"github.com/jwaechter/atrium/internal/modules/scorm"
+	searchmod "github.com/jwaechter/atrium/internal/modules/search"
 	"github.com/jwaechter/atrium/internal/modules/webhooks"
 	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
@@ -130,6 +131,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		scim.Manifest(),
 		webhooks.Manifest(),
 		pluginsmod.Manifest(),
+		searchmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
 			_ = db.Close()
@@ -281,6 +283,10 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	completionSvc := completion.NewService(db, coursesSvc, courseCompletionSource{
 		courses: coursesSvc, assignments: assignmentsSvc, quizzes: quizzesSvc, gradebook: gradebookSvc,
 	}, recorder, notifier)
+	searchSvc := searchmod.NewService(
+		coursesSvc, announcementsSvc, assignmentsSvc, quizzesSvc,
+		forumsSvc, filesSvc, calendarSvc, scormSvc,
+	)
 
 	a := &App{
 		DB:               db,
@@ -334,6 +340,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	filesHandler := files.NewHandler(filesSvc)
 	completionHandler := completion.NewHandler(completionSvc)
 	webhooksHandler := webhooks.NewHandler(webhooksSvc)
+	searchHandler := searchmod.NewHandler(searchSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -375,6 +382,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	completionHandler.RegisterRoutes(mux, a.requireAuth)
 	scimHandler.RegisterRoutes(mux, cfg.ScimToken)
 	webhooksHandler.RegisterRoutes(mux, a.requireAuth)
+	searchHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

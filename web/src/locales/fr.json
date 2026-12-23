@@ -580,5 +580,27 @@
   },
   "widgets": {
     "region": "Widgets de plugins"
+  },
+  "search": {
+    "title": "Recherche",
+    "subtitle": "Trouvez cours, ressources, devoirs, quiz, fichiers et plus.",
+    "placeholder": "Rechercher cours, devoirs, fichiers…",
+    "placeholderShort": "Rechercher…",
+    "submit": "Rechercher",
+    "hint": "Saisissez au moins 2 caractères.",
+    "resultsCount": "{count} résultats",
+    "empty": "Aucun résultat pour « {query} ».",
+    "courseIn": "dans {course}",
+    "types": {
+      "course": "Cours",
+      "resource": "Ressource",
+      "announcement": "Annonce",
+      "assignment": "Devoir",
+      "quiz": "Quiz",
+      "discussion": "Discussion",
+      "file": "Fichier",
+      "scorm": "Paquet SCORM",
+      "event": "Événement"
+    }
   }
 }

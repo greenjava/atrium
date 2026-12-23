@@ -338,7 +338,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -2565,6 +2565,105 @@ func TestWeightedGradebookCategoriesFlow(t *testing.T) {
 	expectStatus(t, alice.delete("/api/v1/gradebook/categories/"+cat2ID), http.StatusNoContent)
 	expectStatus(t, bob.delete("/api/v1/gradebook/categories/"+cat1ID), http.StatusForbidden)
 	expectStatus(t, alice.delete("/api/v1/gradebook/categories/"+cat1ID), http.StatusNoContent)
+}
+
+func TestCourseFilesFlow(t *testing.T) {
+	server, application := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Files 101"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	_ = form.WriteField("title", "Syllabus")
+	_ = form.WriteField("description", "Course syllabus")
+	part, err := form.CreateFormFile("file", "syllabus.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("Week 1: Introduction\n"))
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/courses/"+courseID+"/files", &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", alice.csrf)
+	resp, err := alice.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload file: %d %s", resp.StatusCode, raw)
+	}
+	var uploaded struct {
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		FileName string `json:"file_name"`
+	}
+	if err := json.Unmarshal(raw, &uploaded); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded.Title != "Syllabus" || uploaded.FileName != "syllabus.txt" {
+		t.Fatalf("unexpected file response: %s", raw)
+	}
+
+	list := bob.get("/api/v1/courses/" + courseID + "/files")
+	expectStatus(t, list, http.StatusOK)
+	if files, _ := list.data["files"].([]any); len(files) != 1 {
+		t.Fatalf("unexpected file list: %s", list.raw)
+	}
+	download := bob.get("/api/v1/files/" + uploaded.ID + "/download")
+	expectStatus(t, download, http.StatusOK)
+	if string(download.raw) != "Week 1: Introduction\n" {
+		t.Fatalf("unexpected download: %q", download.raw)
+	}
+	// Backup includes the uploaded file key.
+	var backup bytes.Buffer
+	if _, err := application.Backup(context.Background(), &backup); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	manifest, err := platformbackup.Inspect(bytes.NewReader(backup.Bytes()), int64(backup.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range manifest.Files {
+		if f.Key == uploaded.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("uploaded course file missing from backup: %+v", manifest.Files)
+	}
+	expectStatus(t, bob.delete("/api/v1/files/"+uploaded.ID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/files/"+uploaded.ID), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/files/"+uploaded.ID+"/download"), http.StatusNotFound)
+	audit := alice.get("/api/v1/audit/events?limit=100")
+	expectStatus(t, audit, http.StatusOK)
+	if !strings.Contains(string(audit.raw), "file.uploaded") || !strings.Contains(string(audit.raw), "file.deleted") {
+		t.Fatalf("missing file audit events: %s", audit.raw)
+	}
 }
 
 func ptr(s string) *string { return &s }

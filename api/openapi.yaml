@@ -1291,6 +1291,103 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/files:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List course files (course reader)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Course files
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CourseFile'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Upload a course file (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Course file uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseFile'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /files/{fileId}/download:
+    parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Download a course file (course reader)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: File content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /files/{fileId}:
+    parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete a course file (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/scorm:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -4255,6 +4352,32 @@ components:
                 type: number
               passed:
                 type: integer
+    CourseFile:
+      type: object
+      required: [id, course_id, title, file_name, mime_type, file_size, description, uploaded_by, created_at, can_manage]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        file_name:
+          type: string
+        mime_type:
+          type: string
+        file_size:
+          type: integer
+        description:
+          type: string
+        uploaded_by:
+          type: string
+        uploader_name:
+          type: string
+        created_at:
+          type: string
+        can_manage:
+          type: boolean
     ScormPackage:
       type: object
       required: [id, course_id, title, version, launch_path, file_size, created_by, created_at, can_manage]

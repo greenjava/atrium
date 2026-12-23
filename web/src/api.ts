@@ -457,6 +457,20 @@ export interface CalendarEvent {
   editable: boolean;
 }
 
+export interface CourseFile {
+  id: string;
+  course_id: string;
+  title: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  description: string;
+  uploaded_by: string;
+  uploader_name?: string;
+  created_at: string;
+  can_manage: boolean;
+}
+
 export interface AppNotification {
   id: string;
   org_id: string;
@@ -922,6 +936,57 @@ export const api = {
     }),
   getCourseReport: (courseId: string) => request<CourseReport>(`/courses/${courseId}/report`),
   courseReportCsvUrl: (courseId: string) => `/api/v1/courses/${courseId}/report.csv`,
+  listCourseFiles: (courseId: string) =>
+    request<{ files: CourseFile[] }>(`/courses/${courseId}/files`),
+  uploadCourseFile: async (
+    courseId: string,
+    input: { title: string; description: string; file: File },
+  ): Promise<CourseFile> => {
+    const formData = new FormData();
+    formData.append('title', input.title);
+    formData.append('description', input.description);
+    formData.append('file', input.file);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/courses/${courseId}/files`, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!response.ok) {
+      const envelope = payload as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined;
+      const err = envelope?.error;
+      if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      throw new ApiError(
+        response.status,
+        err?.code ?? 'http_error',
+        err?.message ?? response.statusText,
+        err?.fields,
+      );
+    }
+    return payload as CourseFile;
+  },
+  deleteCourseFile: (id: string) => request<void>(`/files/${id}`, { method: 'DELETE' }),
+  courseFileDownloadUrl: (id: string) => `/api/v1/files/${id}/download`,
   listScorm: (courseId: string) =>
     request<{ packages: ScormPackage[] }>(`/courses/${courseId}/scorm`),
   uploadScorm: async (courseId: string, title: string, file: File): Promise<ScormPackage> => {

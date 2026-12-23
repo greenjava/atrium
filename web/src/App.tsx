@@ -9,6 +9,7 @@ import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { FilesPage } from './pages/FilesPage';
 import { ForumsPage } from './pages/ForumsPage';
 import { GradebookPage } from './pages/GradebookPage';
 import { GroupsPage } from './pages/GroupsPage';
@@ -83,6 +84,7 @@ export default function App() {
         <Route path="courses/:id/groups" element={<GroupsPage />} />
         <Route path="courses/:id/forums" element={<ForumsPage />} />
         <Route path="courses/:id/calendar" element={<CalendarPage />} />
+        <Route path="courses/:id/files" element={<FilesPage />} />
         <Route path="courses/:id/reports" element={<ReportsPage />} />
         <Route path="courses/:id/scorm" element={<ScormPage />} />
         <Route path="courses/:id/lti" element={<LtiPage />} />

@@ -430,7 +430,8 @@
     "scorm_invalid_package": "Paquet SCORM invalide.",
     "lti_tool_not_found": "Outil LTI introuvable.",
     "notification_not_found": "Notification introuvable.",
-    "grade_category_not_found": "Catégorie du carnet de notes introuvable."
+    "grade_category_not_found": "Catégorie du carnet de notes introuvable.",
+    "file_not_found": "Fichier introuvable."
   },
   "reports": {
     "open": "Rapports",
@@ -482,5 +483,18 @@
     "empty": "Aucune notification pour le moment.",
     "openLink": "Ouvrir",
     "emailEnabled": "Recevoir les notifications par e-mail"
+  },
+  "files": {
+    "open": "Fichiers",
+    "title": "Fichiers du cours",
+    "upload": "Téléverser un fichier",
+    "titleLabel": "Titre (optionnel)",
+    "descriptionLabel": "Description",
+    "fileLabel": "Fichier",
+    "hint": "Documents, images, archives, audio/vidéo jusqu’à 25 Mio.",
+    "uploadSubmit": "Téléverser",
+    "empty": "Aucun fichier pour le moment.",
+    "download": "Télécharger",
+    "deleteConfirm": "Supprimer ce fichier ?"
   }
 }

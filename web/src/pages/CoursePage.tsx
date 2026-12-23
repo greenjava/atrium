@@ -272,6 +272,9 @@ export function CoursePage() {
           <Link to={`/courses/${detail.id}/calendar`} className="btn btn-ghost">
             {t('calendar.open')}
           </Link>
+          <Link to={`/courses/${detail.id}/files`} className="btn btn-ghost">
+            {t('files.open')}
+          </Link>
           <Link to={`/courses/${detail.id}/scorm`} className="btn btn-ghost">
             {t('scorm.open')}
           </Link>

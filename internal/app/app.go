@@ -15,6 +15,7 @@ import (
 	backupmod "github.com/jwaechter/atrium/internal/modules/backup"
 	"github.com/jwaechter/atrium/internal/modules/calendar"
 	"github.com/jwaechter/atrium/internal/modules/courses"
+	"github.com/jwaechter/atrium/internal/modules/files"
 	"github.com/jwaechter/atrium/internal/modules/forums"
 	"github.com/jwaechter/atrium/internal/modules/gradebook"
 	"github.com/jwaechter/atrium/internal/modules/groups"
@@ -56,6 +57,7 @@ type App struct {
 	assignmentsSvc   *assignments.Service
 	quizzesSvc       *quizzes.Service
 	scormSvc         *scorm.Service
+	filesSvc         *files.Service
 	notificationsSvc *notifications.Service
 	auditSvc         *audit.Service
 	pluginRuntime    *plugin.Runtime
@@ -114,6 +116,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		scorm.Manifest(),
 		lti.Manifest(),
 		notifications.Manifest(),
+		files.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -142,6 +145,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, scorm.Migrations()...)
 	migrations = append(migrations, lti.Migrations()...)
 	migrations = append(migrations, notifications.Migrations()...)
+	migrations = append(migrations, files.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -220,6 +224,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	)
 	scormSvc := scorm.NewService(db, coursesSvc, fileStore, recorder)
 	coursesSvc.SetBeforeDelete(scormSvc.CleanupCourseFiles)
+	filesSvc := files.NewService(db, coursesSvc, identitySvc, fileStore, recorder)
+	coursesSvc.SetBeforeDelete(filesSvc.CleanupCourseFiles)
 	reportsSvc := reports.NewService(coursesSvc, courseReportSource{
 		courses: coursesSvc, gradebook: gradebookSvc, assignments: assignmentsSvc, quizzes: quizzesSvc,
 	}, recorder)
@@ -242,6 +248,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		assignmentsSvc:   assignmentsSvc,
 		quizzesSvc:       quizzesSvc,
 		scormSvc:         scormSvc,
+		filesSvc:         filesSvc,
 		notificationsSvc: notificationsSvc,
 		auditSvc:         auditSvc,
 		pluginRuntime:    pluginRuntime,
@@ -276,6 +283,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	scormHandler := scorm.NewHandler(scormSvc)
 	ltiHandler := lti.NewHandler(ltiSvc)
 	notificationsHandler := notifications.NewHandler(notificationsSvc)
+	filesHandler := files.NewHandler(filesSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -307,6 +315,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	scormHandler.RegisterRoutes(mux, a.requireAuth)
 	ltiHandler.RegisterRoutes(mux, a.requireAuth)
 	notificationsHandler.RegisterRoutes(mux, a.requireAuth)
+	filesHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

@@ -430,7 +430,8 @@
     "scorm_invalid_package": "Invalid SCORM package.",
     "lti_tool_not_found": "LTI tool not found.",
     "notification_not_found": "Notification not found.",
-    "grade_category_not_found": "Gradebook category not found."
+    "grade_category_not_found": "Gradebook category not found.",
+    "file_not_found": "File not found."
   },
   "reports": {
     "open": "Reports",
@@ -482,5 +483,18 @@
     "empty": "No notifications yet.",
     "openLink": "Open",
     "emailEnabled": "Receive notification emails"
+  },
+  "files": {
+    "open": "Files",
+    "title": "Course files",
+    "upload": "Upload a file",
+    "titleLabel": "Title (optional)",
+    "descriptionLabel": "Description",
+    "fileLabel": "File",
+    "hint": "Documents, images, archives, audio/video up to 25 MiB.",
+    "uploadSubmit": "Upload file",
+    "empty": "No files yet.",
+    "download": "Download",
+    "deleteConfirm": "Delete this file?"
   }
 }

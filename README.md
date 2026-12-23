@@ -12,6 +12,7 @@ The first milestone implements the core platform:
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
+- general course file uploads and downloads with typed limits and backup integration;
 - a course gradebook aggregating assignment grades, best quiz scores and manual grade items, with optional weighted categories;
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - cohorts, course groups and bulk cohort enrolment for simplified registration;
@@ -293,6 +294,7 @@ internal/modules
   forums              course discussion forums, threads and replies
   calendar            course events and assignment/quiz deadlines
   reports             course reports and CSV exports
+  files               general course file uploads and downloads
   scorm               SCORM package import, serving and tracking
   lti                 LTI 1.3 tool registrations and launches
   notifications       in-app notifications, email preferences and reminders
@@ -350,7 +352,7 @@ risk; they do not replace code review for security and business logic.
 
 - Single organization per instance (`org_default`); the schema already carries
   `org_id` for future multi-organization support.
-- No email verification or generic file uploads yet; sessions live in the
+- No email verification yet; sessions live in the
   database and expire after 30 days by default. TOTP MFA and OIDC SSO are
   supported; SAML, SCIM and per-account recovery codes are not implemented yet.
   Transactional emails (password reset, invitations) use SMTP when configured,
@@ -373,6 +375,9 @@ risk; they do not replace code review for security and business logic.
   unload. Only the `events` and `storage` capabilities exist in API v1.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- General course files accept common documents, images, archives and
+  audio/video up to 25 MiB, up to 200 files per course; they are served as
+  authenticated attachments and included in instance backups.
 - Quizzes support multiple-choice (with optional partial credit) and
   short-answer questions, pass scores and review modes. Question editing in the
   UI is limited to create/delete while PUT update exists in API; image
@@ -403,8 +408,8 @@ risk; they do not replace code review for security and business logic.
 ## Roadmap
 
 Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing, question
-attachments, general file uploads, group-restricted activities/groupings,
-course completion, SAML and SCIM.
+attachments, group-restricted activities/groupings, course completion, SAML
+and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

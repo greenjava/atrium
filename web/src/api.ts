@@ -110,6 +110,17 @@ export interface Submission {
   graded_by: string;
   email?: string;
   display_name?: string;
+  files?: SubmissionFile[];
+}
+
+export interface SubmissionFile {
+  id: string;
+  assignment_id: string;
+  user_id: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  created_at: string;
 }
 
 export interface Assignment {
@@ -267,6 +278,41 @@ export interface Invitation {
   accepted_at?: string;
   created_at: string;
   invited_by: string;
+}
+
+export interface GradeItem {
+  key: string;
+  type: 'manual' | 'assignment' | 'quiz';
+  title: string;
+  max_score: number;
+  editable: boolean;
+  manual_id?: string;
+}
+
+export interface GradeRow {
+  user_id: string;
+  email: string;
+  display_name: string;
+  scores: Record<string, number>;
+  feedbacks?: Record<string, string>;
+  total_earned: number;
+  total_max: number;
+}
+
+export interface Gradebook {
+  course_id: string;
+  can_manage: boolean;
+  items: GradeItem[];
+  rows: GradeRow[];
+}
+
+export interface ManualGrade {
+  item_id: string;
+  user_id: string;
+  grade: number;
+  feedback: string;
+  updated_at: string;
+  updated_by: string;
 }
 
 export class ApiError extends Error {
@@ -509,6 +555,62 @@ export const api = {
     request<Attempt>(`/quizzes/${quizId}/attempts`, { method: 'POST', body: { answers } }),
   listAttempts: (quizId: string) => request<{ attempts: Attempt[] }>(`/quizzes/${quizId}/attempts`),
   getAttempt: (attemptId: string) => request<Attempt>(`/quiz-attempts/${attemptId}`),
+  uploadSubmissionFile: async (assignmentId: string, file: File): Promise<SubmissionFile> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/assignments/${assignmentId}/submission/files`, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!response.ok) {
+      const envelope = payload as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined;
+      const err = envelope?.error;
+      if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      throw new ApiError(
+        response.status,
+        err?.code ?? 'http_error',
+        err?.message ?? response.statusText,
+        err?.fields,
+      );
+    }
+    return payload as SubmissionFile;
+  },
+  deleteSubmissionFile: (assignmentId: string, fileId: string) =>
+    request<void>(`/assignments/${assignmentId}/submission/files/${fileId}`, { method: 'DELETE' }),
+  getGradebook: (courseId: string) => request<Gradebook>(`/courses/${courseId}/gradebook`),
+  createGradeItem: (courseId: string, input: { title: string; max_score: number }) =>
+    request<GradeItem>(`/courses/${courseId}/gradebook/items`, { method: 'POST', body: input }),
+  updateGradeItem: (itemId: string, input: { title?: string; max_score?: number }) =>
+    request<GradeItem>(`/gradebook/items/${itemId}`, { method: 'PATCH', body: input }),
+  deleteGradeItem: (itemId: string) =>
+    request<void>(`/gradebook/items/${itemId}`, { method: 'DELETE' }),
+  setManualGrade: (itemId: string, userId: string, input: { grade: number; feedback: string }) =>
+    request<ManualGrade>(`/gradebook/items/${itemId}/grades/${userId}`, {
+      method: 'PUT',
+      body: input,
+    }),
   listMembers: () => request<{ members: OrgMember[] }>('/admin/members'),
   updateMemberRole: (userId: string, role: OrgRole) =>
     request<OrgMember>(`/admin/members/${userId}`, { method: 'PATCH', body: { role } }),

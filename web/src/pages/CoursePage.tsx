@@ -249,6 +249,9 @@ export function CoursePage() {
           {detail.summary && <p className="muted">{detail.summary}</p>}
         </div>
         <div className="form-actions">
+          <Link to={`/courses/${detail.id}/gradebook`} className="btn btn-ghost">
+            {t('gradebook.open')}
+          </Link>
           <Link to={`/courses/${detail.id}/quizzes`} className="btn btn-ghost">
             {t('quizzes.open')}
           </Link>

@@ -221,14 +221,21 @@ type EnrolInput struct {
 
 // Service implements course operations and authorization.
 type Service struct {
-	db     *database.DB
-	repo   *repository
-	users  directory.Users
-	orgs   OrgMembership
-	audit  audit.Recorder
-	files  FileStore
-	images ImageOptions
-	now    func() time.Time
+	db           *database.DB
+	repo         *repository
+	users        directory.Users
+	orgs         OrgMembership
+	audit        audit.Recorder
+	files        FileStore
+	images       ImageOptions
+	now          func() time.Time
+	beforeDelete func(ctx context.Context, courseID string) error
+}
+
+// SetBeforeDelete registers a hook called before a course is deleted from the
+// database, so other modules can release their files.
+func (s *Service) SetBeforeDelete(hook func(ctx context.Context, courseID string) error) {
+	s.beforeDelete = hook
 }
 
 // NewService returns a courses service.
@@ -403,6 +410,11 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, courseID string)
 	resources, err := s.repo.ListResources(ctx, courseID)
 	if err != nil {
 		return err
+	}
+	if s.beforeDelete != nil {
+		if err := s.beforeDelete(ctx, courseID); err != nil {
+			return err
+		}
 	}
 	if err := s.repo.DeleteCourse(ctx, courseID); err != nil {
 		return err

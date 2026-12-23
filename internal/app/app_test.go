@@ -150,6 +150,42 @@ func (c *testClient) upload(path, sectionID, title, filename string, data []byte
 	return out
 }
 
+func (c *testClient) uploadFile(path, filename string, data []byte) response {
+	c.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if _, err := part.Write(data); err != nil {
+		c.t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.base+path, &buf)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", c.csrf)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := response{status: resp.StatusCode, raw: raw}
+	if len(raw) > 0 && strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		_ = json.Unmarshal(raw, &out.data)
+	}
+	return out
+}
+
 func (c *testClient) setCSRF(resp response) {
 	c.t.Helper()
 	token, _ := resp.data["csrf_token"].(string)
@@ -284,7 +320,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -1326,6 +1362,180 @@ func TestInvitationsAndPasswordResetFlow(t *testing.T) {
 
 	auditResp := bob.get("/api/v1/audit/events")
 	expectStatus(t, auditResp, http.StatusForbidden)
+}
+
+func TestGradebookAndSubmissionFilesFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Physics"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+
+	carol := newTestClient(t, server.URL)
+	regCarol := carol.post("/api/v1/auth/register", map[string]any{
+		"email": "carol@example.com", "password": "password123", "display_name": "Carol",
+	})
+	expectStatus(t, regCarol, http.StatusCreated)
+	carol.setCSRF(regCarol)
+	carolMe := carol.get("/api/v1/auth/me")
+	carolID, _ := carolMe.data["user"].(map[string]any)["id"].(string)
+
+	for _, email := range []string{"bob@example.com", "carol@example.com"} {
+		expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+			"email": email, "role": "student",
+		}), http.StatusCreated)
+	}
+
+	// Assignment with a file submission.
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Lab report", "max_score": 20,
+	})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	badUpload := bob.uploadFile("/api/v1/assignments/"+assignmentID+"/submission/files", "virus.exe", []byte("x"))
+	expectStatus(t, badUpload, http.StatusBadRequest)
+	fileResp := bob.uploadFile("/api/v1/assignments/"+assignmentID+"/submission/files", "report.pdf", []byte("%PDF-1.4 test"))
+	expectStatus(t, fileResp, http.StatusCreated)
+	fileID, _ := fileResp.data["id"].(string)
+	if fileResp.data["file_name"] != "report.pdf" || fileResp.data["file_size"] != float64(13) {
+		t.Fatalf("unexpected file metadata: %s", fileResp.raw)
+	}
+	downloadPath := "/api/v1/assignments/" + assignmentID + "/submission/files/" + fileID
+	expectStatus(t, carol.get(downloadPath), http.StatusForbidden)
+	download := bob.get(downloadPath)
+	expectStatus(t, download, http.StatusOK)
+	if string(download.raw) != "%PDF-1.4 test" {
+		t.Fatalf("unexpected download: %q", download.raw)
+	}
+	managerDownload := alice.get(downloadPath)
+	expectStatus(t, managerDownload, http.StatusOK)
+
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 15, "feedback": "Good",
+	}), http.StatusOK)
+
+	// Quiz attempt.
+	question := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Unit of force?", "points": 5,
+		"options": []map[string]any{
+			{"text": "Newton", "is_correct": true},
+			{"text": "Watt", "is_correct": false},
+		},
+	})
+	expectStatus(t, question, http.StatusCreated)
+	questionID, _ := question.data["id"].(string)
+	qOptions, _ := question.data["options"].([]any)
+	correctOptionID, _ := qOptions[0].(map[string]any)["id"].(string)
+	quiz := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{
+		"title": "Quiz 1", "max_attempts": 2,
+	})
+	expectStatus(t, quiz, http.StatusCreated)
+	quizID, _ := quiz.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{
+		"question_ids": []string{questionID},
+	}), http.StatusOK)
+	attempt := bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{questionID: []string{correctOptionID}},
+	})
+	expectStatus(t, attempt, http.StatusCreated)
+
+	// Manual grade item.
+	manual := alice.post("/api/v1/courses/"+courseID+"/gradebook/items", map[string]any{
+		"title": "Participation", "max_score": 10,
+	})
+	expectStatus(t, manual, http.StatusCreated)
+	manualID, _ := manual.data["manual_id"].(string)
+	expectStatus(t, alice.put("/api/v1/gradebook/items/"+manualID+"/grades/"+bobID, map[string]any{
+		"grade": 8, "feedback": "Active",
+	}), http.StatusOK)
+	expectStatus(t, alice.put("/api/v1/gradebook/items/"+manualID+"/grades/"+bobID, map[string]any{
+		"grade": 11,
+	}), http.StatusBadRequest)
+	expectStatus(t, alice.put("/api/v1/gradebook/items/"+manualID+"/grades/missing", map[string]any{
+		"grade": 5,
+	}), http.StatusNotFound)
+
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/gradebook/items", map[string]any{
+		"title": "No", "max_score": 10,
+	}), http.StatusForbidden)
+	expectStatus(t, bob.put("/api/v1/gradebook/items/"+manualID+"/grades/"+bobID, map[string]any{
+		"grade": 10,
+	}), http.StatusForbidden)
+
+	book := alice.get("/api/v1/courses/" + courseID + "/gradebook")
+	expectStatus(t, book, http.StatusOK)
+	if book.data["can_manage"] != true {
+		t.Fatalf("manager flag missing: %s", book.raw)
+	}
+	items, _ := book.data["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("expected 3 grade items: %s", book.raw)
+	}
+	rows, _ := book.data["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 student rows: %s", book.raw)
+	}
+	rowsByID := map[string]map[string]any{}
+	for _, row := range rows {
+		obj := row.(map[string]any)
+		rowsByID[obj["user_id"].(string)] = obj
+	}
+	bobRow := rowsByID[bobID]
+	scores, _ := bobRow["scores"].(map[string]any)
+	if scores["manual:"+manualID] != float64(8) || scores["assignment:"+assignmentID] != float64(15) ||
+		scores["quiz:"+quizID] != float64(5) {
+		t.Fatalf("unexpected bob scores: %+v", bobRow)
+	}
+	if bobRow["total_earned"] != float64(28) || bobRow["total_max"] != float64(35) {
+		t.Fatalf("unexpected bob totals: %+v", bobRow)
+	}
+	carolRow := rowsByID[carolID]
+	if scores, _ := carolRow["scores"].(map[string]any); len(scores) != 0 {
+		t.Fatalf("carol should have no scores: %+v", carolRow)
+	}
+
+	studentBook := bob.get("/api/v1/courses/" + courseID + "/gradebook")
+	expectStatus(t, studentBook, http.StatusOK)
+	if studentBook.data["can_manage"] != false {
+		t.Fatalf("student should not manage gradebook: %s", studentBook.raw)
+	}
+	studentRows, _ := studentBook.data["rows"].([]any)
+	if len(studentRows) != 1 || studentRows[0].(map[string]any)["user_id"] != bobID {
+		t.Fatalf("student should see own row only: %s", studentBook.raw)
+	}
+
+	expectStatus(t, bob.delete("/api/v1/gradebook/items/"+manualID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/gradebook/items/"+manualID), http.StatusNoContent)
+
+	auditResp := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, auditResp, http.StatusOK)
+	seen := map[string]bool{}
+	for _, event := range auditResp.data["events"].([]any) {
+		if action, ok := event.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	for _, want := range []string{
+		"submission.file.uploaded", "gradebook.item.created", "gradebook.grade.updated", "gradebook.item.deleted",
+	} {
+		if !seen[want] {
+			t.Errorf("missing audit action %q", want)
+		}
+	}
 }
 
 func ptr(s string) *string { return &s }

@@ -10,7 +10,8 @@ The first milestone implements the core platform:
 - password reset by email, member invitations and transactional emails (SMTP or log mailer);
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
-- course announcements and assignments with text submissions, grades and feedback;
+- course announcements and assignments with text submissions, file attachments, grades and feedback;
+- a course gradebook aggregating assignment grades, best quiz scores and manual grade items;
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - question bank and multiple-choice quizzes with auto-graded attempts and results;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
@@ -213,7 +214,8 @@ internal/modules
   orgs                organizations and memberships
   courses             courses, sections, enrolments, resources
   announcements       course announcements
-  assignments         assignments, submissions and grading
+  assignments         assignments, submissions, file attachments and grading
+  gradebook           course gradebook from assignments, quizzes and manual items
   quizzes             question banks, QCM, attempts and auto-grading
   audit               audit event storage and read API
   plugins             plugin listing and action HTTP endpoints
@@ -296,12 +298,19 @@ risk; they do not replace code review for security and business logic.
   HTML is not enabled. Other text fields (quiz questions, submissions, feedback)
   remain plain text, and there is no WYSIWYG editor or server-side Markdown
   rendering for emails/exports yet.
+- Assignment file submissions accept common document/image/archive extensions
+  up to 10 MiB, with at most 5 files per submission; files are served as
+  authenticated attachments and cleaned up with the assignment (or when its
+  course is deleted). Gradebook totals are simple point sums of items with a
+  recorded grade; weighted categories, formulas and manual feedback editing UI
+  are not implemented yet (feedback exists in the API and can be managed).
 
 ## Roadmap
 
 Near term: richer quizzes (more question types, partial credit, review modes,
-attachments), gradebook, forums, notifications, file uploads/S3, groups and
-cohorts, course completion, reporting, LTI 1.3, SSO (OIDC/SAML) and SCIM.
+attachments), weighted gradebook categories, forums, notifications, general
+file uploads, groups and cohorts, course completion, reporting, LTI 1.3,
+SSO (OIDC/SAML) and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

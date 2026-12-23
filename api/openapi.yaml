@@ -823,6 +823,233 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /assignments/{assignmentId}/submission/files:
+    parameters:
+      - name: assignmentId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Attach a file to the caller's submission (max 10 MiB, 5 files)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: File attached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionFile'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /assignments/{assignmentId}/submission/files/{fileId}:
+    parameters:
+      - name: assignmentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Download a submission file (owner or course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Attachment bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Remove a submission file (owner or course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: File removed
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/gradebook:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get the course gradebook (all students for managers, own row for students)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Gradebook
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gradebook'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/gradebook/items:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Add a manual grade item (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, max_score]
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                max_score:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+      responses:
+        '201':
+          description: Manual grade item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeItem'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /gradebook/items/{itemId}:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update a manual grade item (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                max_score:
+                  type: integer
+      responses:
+        '200':
+          description: Updated grade item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradeItem'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a manual grade item and its grades (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /gradebook/items/{itemId}/grades/{userId}:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Set a manual grade for a student (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grade]
+              properties:
+                grade:
+                  type: integer
+                  minimum: 0
+                feedback:
+                  type: string
+                  maxLength: 5000
+      responses:
+        '200':
+          description: Saved grade
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualGrade'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /assignments/{assignmentId}/submission:
     parameters:
       - name: assignmentId
@@ -1645,6 +1872,24 @@ components:
           type: string
           minLength: 1
           maxLength: 20000
+    SubmissionFile:
+      type: object
+      required: [id, assignment_id, user_id, file_name, mime_type, file_size, created_at]
+      properties:
+        id:
+          type: string
+        assignment_id:
+          type: string
+        user_id:
+          type: string
+        file_name:
+          type: string
+        mime_type:
+          type: string
+        file_size:
+          type: integer
+        created_at:
+          type: string
     Submission:
       type: object
       required: [assignment_id, user_id, content, submitted_at, updated_at, feedback, graded_at, graded_by]
@@ -1672,6 +1917,10 @@ components:
           type: string
         display_name:
           type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubmissionFile'
     Assignment:
       type: object
       required: [id, course_id, title, description, due_at, max_score, created_by, created_at, updated_at,
@@ -1996,6 +2245,77 @@ components:
           type: string
           enum: [loaded, invalid]
         error:
+          type: string
+    GradeItem:
+      type: object
+      required: [key, type, title, max_score, editable]
+      properties:
+        key:
+          type: string
+        type:
+          type: string
+          enum: [manual, assignment, quiz]
+        title:
+          type: string
+        max_score:
+          type: integer
+        editable:
+          type: boolean
+        manual_id:
+          type: string
+    GradeRow:
+      type: object
+      required: [user_id, email, display_name, scores, total_earned, total_max]
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        display_name:
+          type: string
+        scores:
+          type: object
+          additionalProperties:
+            type: integer
+        feedbacks:
+          type: object
+          additionalProperties:
+            type: string
+        total_earned:
+          type: integer
+        total_max:
+          type: integer
+    Gradebook:
+      type: object
+      required: [course_id, can_manage, items, rows]
+      properties:
+        course_id:
+          type: string
+        can_manage:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradeItem'
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradeRow'
+    ManualGrade:
+      type: object
+      required: [item_id, user_id, grade, feedback, updated_at, updated_by]
+      properties:
+        item_id:
+          type: string
+        user_id:
+          type: string
+        grade:
+          type: integer
+        feedback:
+          type: string
+        updated_at:
+          type: string
+        updated_by:
           type: string
     Invitation:
       type: object

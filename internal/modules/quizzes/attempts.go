@@ -231,6 +231,46 @@ func (s *Service) enrichAttempts(ctx context.Context, attempts []Attempt) []Atte
 	return attempts
 }
 
+// QuizGradeItem is a quiz with best attempt scores for a course gradebook.
+type QuizGradeItem struct {
+	QuizID   string
+	Title    string
+	MaxScore int
+	Scores   map[string]int
+}
+
+// GradebookItems returns quiz gradebook entries for a course.
+func (s *Service) GradebookItems(ctx context.Context, courseID string) ([]QuizGradeItem, error) {
+	quizzes, err := s.repo.ListQuizzesByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := s.repo.QuizStatsByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	scores, err := s.repo.BestAttemptScoresByCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]QuizGradeItem, 0, len(quizzes))
+	for _, quiz := range quizzes {
+		st := stats[quiz.ID]
+		item := QuizGradeItem{
+			QuizID: quiz.ID, Title: quiz.Title, MaxScore: st.maxScore, Scores: scoreMap(scores, quiz.ID),
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func scoreMap(scores map[string]map[string]int, quizID string) map[string]int {
+	if m, ok := scores[quizID]; ok {
+		return m
+	}
+	return map[string]int{}
+}
+
 func equalSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

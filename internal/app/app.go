@@ -13,6 +13,7 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/assignments"
 	"github.com/jwaechter/atrium/internal/modules/audit"
 	"github.com/jwaechter/atrium/internal/modules/courses"
+	"github.com/jwaechter/atrium/internal/modules/gradebook"
 	"github.com/jwaechter/atrium/internal/modules/identity"
 	"github.com/jwaechter/atrium/internal/modules/orgs"
 	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
@@ -86,6 +87,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		announcements.Manifest(),
 		assignments.Manifest(),
 		quizzes.Manifest(),
+		gradebook.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -106,6 +108,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, announcements.Migrations()...)
 	migrations = append(migrations, assignments.Migrations()...)
 	migrations = append(migrations, quizzes.Migrations()...)
+	migrations = append(migrations, gradebook.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -157,8 +160,13 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		ThumbnailDimension: cfg.ImageThumbDim,
 	})
 	announcementsSvc := announcements.NewService(db, coursesSvc, identitySvc, recorder)
-	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder)
+	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder, fileStore)
+	coursesSvc.SetBeforeDelete(assignmentsSvc.CleanupCourseFiles)
 	quizzesSvc := quizzes.NewService(db, coursesSvc, identitySvc, recorder)
+	gradebookSvc := gradebook.NewService(
+		db, coursesSvc, gradebookRoster{coursesSvc},
+		assignmentGradeSource{assignmentsSvc}, quizGradeSource{quizzesSvc}, recorder,
+	)
 
 	a := &App{
 		DB:            db,
@@ -180,6 +188,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	announcementsHandler := announcements.NewHandler(announcementsSvc)
 	assignmentsHandler := assignments.NewHandler(assignmentsSvc)
 	quizzesHandler := quizzes.NewHandler(quizzesSvc)
+	gradebookHandler := gradebook.NewHandler(gradebookSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -193,6 +202,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	announcementsHandler.RegisterRoutes(mux, a.requireAuth)
 	assignmentsHandler.RegisterRoutes(mux, a.requireAuth)
 	quizzesHandler.RegisterRoutes(mux, a.requireAuth)
+	gradebookHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

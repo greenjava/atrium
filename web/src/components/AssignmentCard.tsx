@@ -19,6 +19,8 @@ export function AssignmentCard({
 }: AssignmentCardProps) {
   const { t } = useI18n();
   const [content, setContent] = useState(assignment.my_submission?.content ?? '');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [detail, setDetail] = useState<AssignmentDetail | null>(null);
@@ -31,6 +33,36 @@ export function AssignmentCard({
     setError(null);
     try {
       await api.submitAssignment(assignment.id, { content });
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadAttachment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!uploadFile) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.uploadSubmissionFile(assignment.id, uploadFile);
+      setUploadFile(null);
+      setFileInputKey((key) => key + 1);
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeFile = async (fileId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteSubmissionFile(assignment.id, fileId);
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -154,7 +186,6 @@ export function AssignmentCard({
               {submission ? t('assignments.yourSubmission') : t('assignments.submissionLabel')}
             </span>
             <textarea
-              required
               rows={3}
               maxLength={50000}
               value={content}
@@ -167,6 +198,58 @@ export function AssignmentCard({
             </button>
           </div>
         </form>
+      )}
+
+      {canSubmit && (
+        <div className="stack">
+          <strong>{t('assignments.files')}</strong>
+          {(submission?.files ?? []).length === 0 ? (
+            <p className="muted">{t('assignments.noFiles')}</p>
+          ) : (
+            <ul className="file-list">
+              {(submission?.files ?? []).map((file) => (
+                <li key={file.id} className="file-item">
+                  <a
+                    href={`/api/v1/assignments/${assignment.id}/submission/files/${file.id}`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    {file.file_name}
+                  </a>
+                  <span className="muted"> ({(file.file_size / 1024).toFixed(1)} KiB)</span>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-ghost"
+                    disabled={busy}
+                    onClick={() => void removeFile(file.id)}
+                  >
+                    {t('assignments.deleteFile')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className="form-inline" onSubmit={uploadAttachment}>
+            <label className="field">
+              <span>{t('assignments.uploadFile')}</span>
+              <input
+                key={fileInputKey}
+                type="file"
+                onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
+              />
+              <span className="hint">{t('assignments.fileHint')}</span>
+            </label>
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn btn-small btn-primary"
+                disabled={busy || !uploadFile}
+              >
+                {t('assignments.uploadFile')}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {assignment.can_manage && (
@@ -206,7 +289,26 @@ export function AssignmentCard({
                         · {t('assignments.submittedAt', { date: formatDate(sub.submitted_at) })}
                       </span>
                     </div>
-                    <p className="resource-content">{sub.content}</p>
+                    {sub.content && <p className="resource-content">{sub.content}</p>}
+                    {(sub.files ?? []).length > 0 && (
+                      <ul className="file-list">
+                        {(sub.files ?? []).map((file) => (
+                          <li key={file.id} className="file-item">
+                            <a
+                              href={`/api/v1/assignments/${assignment.id}/submission/files/${file.id}`}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                            >
+                              {file.file_name}
+                            </a>
+                            <span className="muted">
+                              {' '}
+                              ({(file.file_size / 1024).toFixed(1)} KiB)
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="grade-form">
                       <label className="field">
                         <span>{t('assignments.grade')}</span>

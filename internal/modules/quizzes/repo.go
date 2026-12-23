@@ -391,6 +391,35 @@ func scanAttempts(rows *sql.Rows) ([]Attempt, error) {
 	return out, nil
 }
 
+func (r *repository) BestAttemptScoresByCourse(ctx context.Context, courseID string) (map[string]map[string]int, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
+		`SELECT a.quiz_id, a.user_id, MAX(a.score)
+		 FROM quiz_attempts a
+		 JOIN quizzes q ON q.id = a.quiz_id
+		 WHERE q.course_id = ?
+		 GROUP BY a.quiz_id, a.user_id`), courseID)
+	if err != nil {
+		return nil, fmt.Errorf("quizzes: best attempt scores: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]int{}
+	for rows.Next() {
+		var quizID, userID string
+		var score int
+		if err := rows.Scan(&quizID, &userID, &score); err != nil {
+			return nil, fmt.Errorf("quizzes: scan best score: %w", err)
+		}
+		if _, ok := out[quizID]; !ok {
+			out[quizID] = map[string]int{}
+		}
+		out[quizID][userID] = score
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("quizzes: iterate best scores: %w", err)
+	}
+	return out, nil
+}
+
 func (r *repository) ListAttemptAnswers(ctx context.Context, attemptID string) ([]AttemptAnswer, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
 		`SELECT question_id, selected_options, correct_options, points, awarded_points

@@ -215,3 +215,126 @@ func (r *repository) CountSubmissionsByCourse(ctx context.Context, courseID stri
 	}
 	return out, nil
 }
+
+func (r *repository) ListGradedByAssignment(ctx context.Context, assignmentID string) (map[string]int, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
+		`SELECT user_id, grade FROM assignment_submissions WHERE assignment_id = ? AND grade IS NOT NULL`), assignmentID)
+	if err != nil {
+		return nil, fmt.Errorf("assignments: list grades: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var userID string
+		var grade int
+		if err := rows.Scan(&userID, &grade); err != nil {
+			return nil, fmt.Errorf("assignments: scan grade: %w", err)
+		}
+		out[userID] = grade
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assignments: iterate grades: %w", err)
+	}
+	return out, nil
+}
+
+func (r *repository) ListSubmissionFiles(ctx context.Context, assignmentID, userID string) ([]SubmissionFile, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
+		`SELECT id, assignment_id, user_id, file_name, mime_type, file_size, created_at
+		 FROM assignment_files WHERE assignment_id = ? AND user_id = ? ORDER BY created_at, id`),
+		assignmentID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("assignments: list submission files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanSubmissionFiles(rows)
+}
+
+func (r *repository) ListFilesByAssignment(ctx context.Context, assignmentID string) ([]SubmissionFile, error) {
+	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
+		`SELECT id, assignment_id, user_id, file_name, mime_type, file_size, created_at
+		 FROM assignment_files WHERE assignment_id = ? ORDER BY created_at, id`), assignmentID)
+	if err != nil {
+		return nil, fmt.Errorf("assignments: list assignment files: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanSubmissionFiles(rows)
+}
+
+func scanSubmissionFiles(rows *sql.Rows) ([]SubmissionFile, error) {
+	out := make([]SubmissionFile, 0)
+	for rows.Next() {
+		var f SubmissionFile
+		if err := rows.Scan(&f.ID, &f.AssignmentID, &f.UserID, &f.FileName, &f.MimeType, &f.FileSize, &f.CreatedAt); err != nil {
+			return nil, fmt.Errorf("assignments: scan submission file: %w", err)
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assignments: iterate submission files: %w", err)
+	}
+	return out, nil
+}
+
+func (r *repository) GetSubmissionFile(ctx context.Context, assignmentID, fileID string) (SubmissionFile, error) {
+	var f SubmissionFile
+	err := r.db.QueryRowContext(ctx, r.db.Rebind(
+		`SELECT id, assignment_id, user_id, file_name, mime_type, file_size, created_at
+		 FROM assignment_files WHERE id = ? AND assignment_id = ?`), fileID, assignmentID).
+		Scan(&f.ID, &f.AssignmentID, &f.UserID, &f.FileName, &f.MimeType, &f.FileSize, &f.CreatedAt)
+	if database.IsNoRows(err) {
+		return SubmissionFile{}, ErrSubmissionFileNotFound
+	}
+	if err != nil {
+		return SubmissionFile{}, fmt.Errorf("assignments: get submission file: %w", err)
+	}
+	return f, nil
+}
+
+func (r *repository) CountSubmissionFiles(ctx context.Context, assignmentID, userID string) (int, error) {
+	var count int
+	if err := r.db.QueryRowContext(ctx, r.db.Rebind(
+		`SELECT COUNT(*) FROM assignment_files WHERE assignment_id = ? AND user_id = ?`),
+		assignmentID, userID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("assignments: count submission files: %w", err)
+	}
+	return count, nil
+}
+
+func (r *repository) InsertSubmissionFile(ctx context.Context, q database.Querier, f SubmissionFile) error {
+	if _, err := q.ExecContext(ctx, r.db.Rebind(
+		`INSERT INTO assignment_files (id, assignment_id, user_id, file_name, mime_type, file_size, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`),
+		f.ID, f.AssignmentID, f.UserID, f.FileName, f.MimeType, f.FileSize, f.CreatedAt); err != nil {
+		return fmt.Errorf("assignments: insert submission file: %w", err)
+	}
+	return nil
+}
+
+func (r *repository) DeleteSubmissionFile(ctx context.Context, q database.Querier, assignmentID, fileID string) (bool, error) {
+	res, err := q.ExecContext(ctx, r.db.Rebind(
+		`DELETE FROM assignment_files WHERE id = ? AND assignment_id = ?`), fileID, assignmentID)
+	if err != nil {
+		return false, fmt.Errorf("assignments: delete submission file: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *repository) TouchSubmission(ctx context.Context, q database.Querier, assignmentID, userID, now string) error {
+	_, err := q.ExecContext(ctx, r.db.Rebind(
+		`INSERT INTO assignment_submissions
+		 (assignment_id, user_id, content, submitted_at, updated_at, grade, feedback, graded_at, graded_by)
+		 VALUES (?, ?, '', ?, ?, NULL, '', '', '')
+		 ON CONFLICT (assignment_id, user_id) DO UPDATE SET
+		   updated_at = excluded.updated_at,
+		   grade = NULL,
+		   feedback = '',
+		   graded_at = '',
+		   graded_by = ''`),
+		assignmentID, userID, now, now)
+	if err != nil {
+		return fmt.Errorf("assignments: touch submission: %w", err)
+	}
+	return nil
+}

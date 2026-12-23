@@ -50,6 +50,7 @@ type Config struct {
 	BackupInterval   time.Duration
 	BackupRetention  int
 	JobsPollInterval time.Duration
+	ScimToken        string
 }
 
 // Load builds a Config from the process environment.
@@ -91,6 +92,7 @@ func Load() (Config, error) {
 		BackupInterval:   24 * time.Hour,
 		BackupRetention:  7,
 		JobsPollInterval: time.Minute,
+		ScimToken:        os.Getenv("ATRIUM_SCIM_TOKEN"),
 	}
 
 	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
@@ -212,6 +214,9 @@ func (c Config) Validate() error {
 func (c Config) validateJobsAndBackups() error {
 	if c.JobsPollInterval < 0 {
 		return fmt.Errorf("jobs poll interval must not be negative")
+	}
+	if c.ScimToken != "" && len(c.ScimToken) < 8 {
+		return fmt.Errorf("SCIM token must be at least 8 characters")
 	}
 	if c.BackupDir == "" {
 		return nil

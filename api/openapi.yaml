@@ -2099,6 +2099,264 @@ paths:
           $ref: '#/components/responses/Error'
         '403':
           $ref: '#/components/responses/Error'
+  /scim/v2/Users:
+    get:
+      summary: List or filter SCIM users (bearer token)
+      security:
+        - scimBearer: []
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            type: string
+        - name: startIndex
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: SCIM ListResponse of users
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a SCIM user
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '201':
+          description: Created SCIM user
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /scim/v2/Users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a SCIM user
+      security:
+        - scimBearer: []
+      responses:
+        '200':
+          description: SCIM user
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Replace a SCIM user
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Updated SCIM user
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Patch a SCIM user
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Patched SCIM user
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Deactivate a SCIM user
+      security:
+        - scimBearer: []
+      responses:
+        '204':
+          description: Deactivated
+        '404':
+          $ref: '#/components/responses/Error'
+  /scim/v2/Groups:
+    get:
+      summary: List or filter SCIM groups (bearer token)
+      security:
+        - scimBearer: []
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            type: string
+        - name: startIndex
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: count
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: SCIM ListResponse of groups
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a SCIM group (organization cohort)
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '201':
+          description: Created SCIM group
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+  /scim/v2/Groups/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a SCIM group
+      security:
+        - scimBearer: []
+      responses:
+        '200':
+          description: SCIM group
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Replace a SCIM group
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Updated SCIM group
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Patch a SCIM group
+      security:
+        - scimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Patched SCIM group
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a SCIM group
+      security:
+        - scimBearer: []
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          $ref: '#/components/responses/Error'
   /notifications:
     get:
       summary: List recent notifications for the current user
@@ -3398,6 +3656,9 @@ paths:
           $ref: '#/components/responses/Error'
 components:
   securitySchemes:
+    scimBearer:
+      type: http
+      scheme: bearer
     cookieAuth:
       type: apiKey
       in: cookie

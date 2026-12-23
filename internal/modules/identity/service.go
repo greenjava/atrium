@@ -77,10 +77,15 @@ func Migrations() []database.Migration {
 	if err != nil {
 		panic(fmt.Sprintf("identity: read migration 0003: %v", err))
 	}
+	fourth, err := migrationsFS.ReadFile("migrations/0004_scim.sql")
+	if err != nil {
+		panic(fmt.Sprintf("identity: read migration 0004: %v", err))
+	}
 	return []database.Migration{
 		{Module: "identity", Version: 1, Name: "init", SQL: string(first)},
 		{Module: "identity", Version: 2, Name: "password_resets", SQL: string(second)},
 		{Module: "identity", Version: 3, Name: "mfa_sso", SQL: string(third)},
+		{Module: "identity", Version: 4, Name: "scim", SQL: string(fourth)},
 	}
 }
 
@@ -195,8 +200,8 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Session, erro
 		CreatedAt:   s.now().UTC().Format(time.RFC3339Nano),
 	}
 	_, err = s.db.ExecContext(ctx, s.db.Rebind(
-		`INSERT INTO users (id, email, display_name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`),
-		user.ID, user.Email, user.DisplayName, string(hash), user.CreatedAt)
+		`INSERT INTO users (id, email, display_name, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`),
+		user.ID, user.Email, user.DisplayName, string(hash), user.CreatedAt, user.CreatedAt)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return Session{}, ErrEmailTaken
@@ -289,7 +294,7 @@ func (s *Service) verifyCredentials(ctx context.Context, email, password string)
 	var user User
 	var hash string
 	err := s.db.QueryRowContext(ctx, s.db.Rebind(
-		`SELECT id, email, display_name, password_hash, created_at FROM users WHERE email = ?`), email).
+		`SELECT id, email, display_name, password_hash, created_at FROM users WHERE email = ? AND active = 1`), email).
 		Scan(&user.ID, &user.Email, &user.DisplayName, &hash, &user.CreatedAt)
 	if database.IsNoRows(err) {
 		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
@@ -542,7 +547,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 	var expires string
 	err := s.db.QueryRowContext(ctx, s.db.Rebind(
 		`SELECT s.csrf_token, s.expires_at, u.id, u.email, u.display_name, u.created_at
-		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`), tokenHash).
+		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.active = 1`), tokenHash).
 		Scan(&session.CSRFToken, &expires, &session.User.ID, &session.User.Email, &session.User.DisplayName, &session.User.CreatedAt)
 	if database.IsNoRows(err) {
 		return Session{}, ErrInvalidSession

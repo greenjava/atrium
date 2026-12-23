@@ -28,6 +28,7 @@ import (
 	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
 	"github.com/jwaechter/atrium/internal/modules/quizzes"
 	"github.com/jwaechter/atrium/internal/modules/reports"
+	"github.com/jwaechter/atrium/internal/modules/scim"
 	"github.com/jwaechter/atrium/internal/modules/scorm"
 	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
@@ -119,6 +120,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		notifications.Manifest(),
 		files.Manifest(),
 		completion.Manifest(),
+		scim.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -294,6 +296,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	scormHandler := scorm.NewHandler(scormSvc)
 	ltiHandler := lti.NewHandler(ltiSvc)
 	notificationsHandler := notifications.NewHandler(notificationsSvc)
+	scimSvc := scim.NewService(scimDirectory{identity: identitySvc, orgs: orgsSvc}, scimGroupDirectory{groups: groupsSvc})
+	scimHandler := scim.NewHandler(scimSvc)
 	filesHandler := files.NewHandler(filesSvc)
 	completionHandler := completion.NewHandler(completionSvc)
 
@@ -329,6 +333,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	notificationsHandler.RegisterRoutes(mux, a.requireAuth)
 	filesHandler.RegisterRoutes(mux, a.requireAuth)
 	completionHandler.RegisterRoutes(mux, a.requireAuth)
+	scimHandler.RegisterRoutes(mux, cfg.ScimToken)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

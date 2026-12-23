@@ -8,7 +8,7 @@ The first milestone implements the core platform:
 
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
 - password reset by email, member invitations and transactional emails (SMTP or log mailer);
-- TOTP two-factor authentication, OpenID Connect single sign-on and per-IP auth rate limiting;
+- TOTP two-factor authentication, OpenID Connect single sign-on, per-IP auth rate limiting and SCIM 2.0 user/group provisioning;
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
@@ -132,6 +132,7 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_BACKUP_INTERVAL_HOURS` | `24` | Interval between automatic backups |
 | `ATRIUM_BACKUP_RETENTION` | `7` | Number of automatic backups kept in `ATRIUM_BACKUP_DIR` |
 | `ATRIUM_JOBS_POLL_SECONDS` | `60` | Background job poll interval (`0` disables the worker) |
+| `ATRIUM_SCIM_TOKEN` | — | Bearer token enabling SCIM 2.0 provisioning endpoints (empty disables) |
 
 ### Single sign-on (OIDC)
 
@@ -301,6 +302,7 @@ internal/modules
   lti                 LTI 1.3 tool registrations and launches
   notifications       in-app notifications, email preferences and reminders
   completion          course completion criteria and student progress
+  scim                SCIM 2.0 user and group provisioning
   jobs                persistent background jobs and schedules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
@@ -378,6 +380,10 @@ risk; they do not replace code review for security and business logic.
   unload. Only the `events` and `storage` capabilities exist in API v1.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- SCIM 2.0 provisioning supports `/scim/v2/Users` and `/scim/v2/Groups`
+  (basic `eq` filters, pagination, PATCH/PUT/DELETE; DELETE deactivates/revokes
+  sessions; groups map to organization cohorts). ServiceProviderConfig, bulk,
+  /Me and full SCIM filter grammar are not implemented yet.
 - Course completion criteria cover all assignments submitted, all quizzes
   passed and a minimum grade percentage; manual overrides, per-resource
   completion and completion certificates are not implemented yet. Group
@@ -416,8 +422,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing,
-SAML and SCIM.
+Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing and SAML.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

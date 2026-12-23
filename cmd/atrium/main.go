@@ -113,6 +113,7 @@ Environment:
   ATRIUM_BACKUP_INTERVAL_HOURS backup interval in hours (default 24)
   ATRIUM_BACKUP_RETENTION     automatic backups to keep (default 7)
   ATRIUM_JOBS_POLL_SECONDS    background job poll interval (default 60; 0 disables)
+  ATRIUM_SCIM_TOKEN           bearer token enabling SCIM 2.0 provisioning (empty disables)
 `, version.Version)
 }
 

@@ -338,7 +338,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion", "scim"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -2971,6 +2971,158 @@ func TestGroupRestrictedActivitiesFlow(t *testing.T) {
 	audit := alice.get("/api/v1/audit/events?limit=100")
 	if !strings.Contains(string(audit.raw), "groups.restrictions.updated") {
 		t.Fatalf("missing restriction audit event: %s", audit.raw)
+	}
+}
+
+func TestSCIMProvisioningFlow(t *testing.T) {
+	const token = "test-scim-token"
+	server, _ := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.ScimToken = token
+	})
+	scimReq := func(method, path, authToken string, body any) (int, map[string]any, http.Header) {
+		t.Helper()
+		var reader io.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequest(method, server.URL+path, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/scim+json")
+		}
+		if authToken != "" {
+			req.Header.Set("Authorization", "Bearer "+authToken)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var parsed map[string]any
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &parsed)
+		}
+		return resp.StatusCode, parsed, resp.Header
+	}
+
+	if status, _, _ := scimReq(http.MethodGet, "/scim/v2/Users", "", nil); status != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %d", status)
+	}
+	if status, _, _ := scimReq(http.MethodGet, "/scim/v2/Users", "wrong-token", nil); status != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %d", status)
+	}
+	status, createdBody, _ := scimReq(http.MethodPost, "/scim/v2/Users", token, map[string]any{
+		"schemas":     []string{"urn:ietf:params:scim:schemas:core:2.0:User"},
+		"userName":    "alice@example.com",
+		"displayName": "Alice SCIM",
+		"name":        map[string]any{"givenName": "Alice", "familyName": "SCIM"},
+		"emails":      []map[string]any{{"value": "alice@example.com", "primary": true}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create user: %d %+v", status, createdBody)
+	}
+	if createdBody["userName"] != "alice@example.com" || createdBody["displayName"] != "Alice SCIM" || createdBody["active"] != true {
+		t.Fatalf("unexpected SCIM user: %+v", createdBody)
+	}
+	aliceID := ""
+	if _, list, _ := scimReq(http.MethodGet, `/scim/v2/Users?filter=userName%20eq%20%22alice%40example.com%22`, token, nil); true {
+		if list["totalResults"] != float64(1) {
+			t.Fatalf("unexpected filtered users: %+v", list)
+		}
+		_resource := list["Resources"].([]any)[0].(map[string]any)
+		aliceID, _ = _resource["id"].(string)
+	}
+	if status, _, _ := scimReq(http.MethodPost, "/scim/v2/Users", token, map[string]any{
+		"userName": "alice@example.com", "displayName": "Duplicate",
+	}); status != http.StatusConflict {
+		t.Fatalf("duplicate create status = %d", status)
+	}
+	if status, _, _ := scimReq(http.MethodGet, `/scim/v2/Users?filter=bad`, token, nil); status != http.StatusBadRequest {
+		t.Fatalf("invalid filter status = %d", status)
+	}
+	if status, _, _ := scimReq(http.MethodPost, "/scim/v2/Users", token, map[string]any{
+		"schemas":     []string{"urn:ietf:params:scim:schemas:core:2.0:User"},
+		"userName":    "bob@example.com",
+		"displayName": "Bob SCIM",
+	}); status != http.StatusCreated {
+		t.Fatalf("create bob status = %d", status)
+	}
+	bobList, bobBody, _ := scimReq(http.MethodGet, `/scim/v2/Users?filter=userName%20eq%20%22bob%40example.com%22`, token, nil)
+	if bobList != http.StatusOK {
+		t.Fatalf("filter bob status = %d", bobList)
+	}
+	bobID, _ := bobBody["Resources"].([]any)[0].(map[string]any)["id"].(string)
+
+	// Deactivate alice via PATCH, then verify login is rejected and reactivate.
+	patch := func(path string, ops []map[string]any) (int, map[string]any) {
+		status, body, _ := scimReq(http.MethodPatch, path, token, map[string]any{
+			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+			"Operations": ops,
+		})
+		return status, body
+	}
+	if status, body := patch("/scim/v2/Users/"+aliceID, []map[string]any{
+		{"op": "replace", "path": "active", "value": false},
+	}); status != http.StatusOK || body["active"] != false {
+		t.Fatalf("deactivate user: %d %+v", status, body)
+	}
+	login := newTestClient(t, server.URL).post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "x",
+	})
+	expectStatus(t, login, http.StatusUnauthorized)
+	if status, body := patch("/scim/v2/Users/"+aliceID, []map[string]any{
+		{"op": "replace", "path": "active", "value": true},
+		{"op": "replace", "path": "displayName", "value": "Alice Updated"},
+	}); status != http.StatusOK || body["active"] != true || body["displayName"] != "Alice Updated" {
+		t.Fatalf("reactivate user: %d %+v", status, body)
+	}
+
+	// SCIM groups map to organization cohorts.
+	status, group, header := scimReq(http.MethodPost, "/scim/v2/Groups", token, map[string]any{
+		"schemas":     []string{"urn:ietf:params:scim:schemas:core:2.0:Group"},
+		"displayName": "Team A",
+		"members":     []map[string]any{{"value": bobID}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create group: %d %+v", status, group)
+	}
+	groupID, _ := group["id"].(string)
+	if header.Get("Location") != "/scim/v2/Groups/"+groupID || len(group["members"].([]any)) != 1 {
+		t.Fatalf("unexpected group response: %+v", group)
+	}
+	if status, body := patch("/scim/v2/Groups/"+groupID, []map[string]any{
+		{"op": "replace", "path": "displayName", "value": "Team B"},
+		{"op": "add", "path": "members", "value": []map[string]any{{"value": aliceID}}},
+	}); status != http.StatusOK || body["displayName"] != "Team B" || len(body["members"].([]any)) != 2 {
+		t.Fatalf("patch group: %d %+v", status, body)
+	}
+	if status, body := patch("/scim/v2/Groups/"+groupID, []map[string]any{
+		{"op": "remove", "path": "members", "value": []map[string]any{{"value": bobID}}},
+	}); status != http.StatusOK || len(body["members"].([]any)) != 1 {
+		t.Fatalf("remove group member: %d %+v", status, body)
+	}
+	if status, body, _ := scimReq(http.MethodGet, `/scim/v2/Groups?filter=displayName%20eq%20%22Team%20B%22`, token, nil); status != http.StatusOK || body["totalResults"] != float64(1) {
+		t.Fatalf("list filtered groups: %d %+v", status, body)
+	}
+	if status, _, _ := scimReq(http.MethodDelete, "/scim/v2/Groups/"+groupID, token, nil); status != http.StatusNoContent {
+		t.Fatalf("delete group status = %d", status)
+	}
+	if status, _, _ := scimReq(http.MethodGet, "/scim/v2/Groups/"+groupID, token, nil); status != http.StatusNotFound {
+		t.Fatalf("deleted group status = %d", status)
+	}
+	// SCIM DELETE deactivates the user.
+	if status, _, _ := scimReq(http.MethodDelete, "/scim/v2/Users/"+bobID, token, nil); status != http.StatusNoContent {
+		t.Fatalf("delete user status = %d", status)
+	}
+	if status, body, _ := scimReq(http.MethodGet, "/scim/v2/Users/"+bobID, token, nil); status != http.StatusOK || body["active"] != false {
+		t.Fatalf("deleted user should be inactive: %d %+v", status, body)
 	}
 }
 

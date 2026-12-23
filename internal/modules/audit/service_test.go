@@ -30,7 +30,7 @@ func TestRecordAndList(t *testing.T) {
 		t.Fatalf("Record: %v", err)
 	}
 
-	entries, err := svc.List(ctx, "org1", 50)
+	entries, err := svc.List(ctx, "org1", 50, 0)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -48,31 +48,46 @@ func TestRecordAndList(t *testing.T) {
 		t.Fatalf("missing actions: %+v", entries)
 	}
 
-	limited, err := svc.List(ctx, "org1", 1)
+	limited, err := svc.List(ctx, "org1", 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(limited) != 1 {
 		t.Fatalf("limit not applied: %d", len(limited))
 	}
-	defaulted, err := svc.List(ctx, "org1", 0)
+	offsetEntries, err := svc.List(ctx, "org1", 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offsetEntries) != 1 || offsetEntries[0].ID == limited[0].ID {
+		t.Fatalf("offset not applied: %+v vs %+v", limited, offsetEntries)
+	}
+	defaulted, err := svc.List(ctx, "org1", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(defaulted) != 2 {
 		t.Fatalf("default limit broke listing: %d", len(defaulted))
 	}
-	capped, err := svc.List(ctx, "org1", 100000)
+	capped, err := svc.List(ctx, "org1", 100000, -5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(capped) != 2 {
 		t.Fatalf("upper limit broke listing: %d", len(capped))
 	}
-	if _, err := svc.List(ctx, "other-org", 10); err != nil {
+	count, err := svc.Count(ctx, "org1")
+	if err != nil || count != 2 {
+		t.Fatalf("Count org1 = %d err=%v", count, err)
+	}
+	count, err = svc.Count(ctx, "other-org")
+	if err != nil || count != 0 {
+		t.Fatalf("Count other-org = %d err=%v", count, err)
+	}
+	if _, err := svc.List(ctx, "other-org", 10, 0); err != nil {
 		t.Fatalf("empty list error: %v", err)
 	}
-	empty, err := svc.List(ctx, "other-org", 10)
+	empty, err := svc.List(ctx, "other-org", 10, 0)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("expected empty entries, got %v %v", empty, err)
 	}

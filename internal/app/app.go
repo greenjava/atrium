@@ -128,9 +128,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		fileStore = localStore
 	}
 
-	orgsSvc := orgs.NewService(db)
 	auditSvc := audit.NewService(db)
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
+	orgsSvc := orgs.NewService(db, recorder)
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
 	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore, courses.ImageOptions{
 		MaxDimension:       cfg.ImageMaxDim,
@@ -153,6 +153,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	identityHandler := identity.NewHandler(identitySvc, cfg.SessionTTL, cfg.CookieSecure)
+	orgsHandler := orgs.NewHandler(orgsSvc, identitySvc)
 	coursesHandler := courses.NewHandler(coursesSvc)
 	auditHandler := audit.NewHandler(auditSvc)
 	pluginsHandler := pluginsmod.NewHandler(pluginRuntime)
@@ -165,6 +166,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	mux.HandleFunc("GET /api/v1/meta", a.meta)
 	identityHandler.RegisterPublicRoutes(mux)
 	identityHandler.RegisterProtectedRoutes(mux, a.requireAuth)
+	orgsHandler.RegisterRoutes(mux, a.requireAuth)
 	coursesHandler.RegisterRoutes(mux, a.requireAuth)
 	auditHandler.RegisterRoutes(mux, a.requireAuth)
 	pluginsHandler.RegisterRoutes(mux, a.requireAuth)

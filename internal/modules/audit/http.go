@@ -43,10 +43,29 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	entries, err := h.svc.List(r.Context(), p.OrgID, limit)
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			httpapi.BadRequest(w, "validation_error", "Invalid offset", map[string]string{"offset": "must be a positive integer"})
+			return
+		}
+		offset = parsed
+	}
+	entries, err := h.svc.List(r.Context(), p.OrgID, limit, offset)
 	if err != nil {
 		httpapi.Internal(w)
 		return
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"events": entries})
+	total, err := h.svc.Count(r.Context(), p.OrgID)
+	if err != nil {
+		httpapi.Internal(w)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"events": entries,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }

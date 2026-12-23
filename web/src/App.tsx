@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { api, type MeResponse, setCSRFToken, setUnauthorizedHandler } from './api';
 import { Shell } from './components/Shell';
 import { useI18n } from './i18n';
+import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { CoursePage } from './pages/CoursePage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -63,6 +64,10 @@ export default function App() {
         <Route index element={<DashboardPage role={me.role} />} />
         <Route path="courses/:id" element={<CoursePage />} />
         <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
+        <Route
+          path="admin"
+          element={me.role === 'owner' ? <AdminPage /> : <Navigate to="/" replace />}
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

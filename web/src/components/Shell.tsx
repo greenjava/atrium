@@ -23,6 +23,11 @@ export function Shell({ me, onLogout }: ShellProps) {
             <NavLink to="/" end className="nav-link">
               {t('nav.courses')}
             </NavLink>
+            {me.role === 'owner' && (
+              <NavLink to="/admin" className="nav-link">
+                {t('nav.admin')}
+              </NavLink>
+            )}
           </nav>
           <div className="topbar-actions">
             <label className="lang-select">

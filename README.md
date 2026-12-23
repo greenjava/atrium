@@ -18,6 +18,7 @@ The first milestone implements the core platform:
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions and
   event hooks, plus example plugins;
+- an owner administration page for member roles, audit log, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
 

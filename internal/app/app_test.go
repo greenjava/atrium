@@ -1086,4 +1086,102 @@ func TestImageResourceFlow(t *testing.T) {
 	}
 }
 
+func TestAdminMembersAndAuditPagination(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	expectStatus(t, bobMe, http.StatusOK)
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+	aliceMe := alice.get("/api/v1/auth/me")
+	expectStatus(t, aliceMe, http.StatusOK)
+	aliceID, _ := aliceMe.data["user"].(map[string]any)["id"].(string)
+
+	expectStatus(t, bob.get("/api/v1/admin/members"), http.StatusForbidden)
+	expectStatus(t, bob.patch("/api/v1/admin/members/"+aliceID, map[string]any{"role": "student"}), http.StatusForbidden)
+
+	membersResp := alice.get("/api/v1/admin/members")
+	expectStatus(t, membersResp, http.StatusOK)
+	members, _ := membersResp.data["members"].([]any)
+	if len(members) != 2 {
+		t.Fatalf("expected 2 members: %s", membersResp.raw)
+	}
+	byID := map[string]map[string]any{}
+	for _, item := range members {
+		obj := item.(map[string]any)
+		byID[obj["user_id"].(string)] = obj
+	}
+	if byID[bobID]["email"] != "bob@example.com" || byID[bobID]["display_name"] != "Bob" ||
+		byID[bobID]["role"] != "student" {
+		t.Fatalf("unexpected member view: %+v", byID[bobID])
+	}
+	if byID[aliceID]["role"] != "owner" {
+		t.Fatalf("unexpected owner view: %+v", byID[aliceID])
+	}
+
+	expectStatus(t, alice.patch("/api/v1/admin/members/"+bobID, map[string]any{"role": "admin"}), http.StatusBadRequest)
+	expectStatus(t, alice.patch("/api/v1/admin/members/missing", map[string]any{"role": "teacher"}), http.StatusNotFound)
+	lastOwner := alice.patch("/api/v1/admin/members/"+aliceID, map[string]any{"role": "student"})
+	expectStatus(t, lastOwner, http.StatusConflict)
+	if code := errorCode(t, lastOwner); code != "org.last_owner" {
+		t.Fatalf("unexpected error code %q", code)
+	}
+	promoted := alice.patch("/api/v1/admin/members/"+bobID, map[string]any{"role": "teacher"})
+	expectStatus(t, promoted, http.StatusOK)
+	if promoted.data["role"] != "teacher" || promoted.data["email"] != "bob@example.com" {
+		t.Fatalf("unexpected promoted member: %s", promoted.raw)
+	}
+	bobMe = bob.get("/api/v1/auth/me")
+	expectStatus(t, bobMe, http.StatusOK)
+	if bobMe.data["role"] != "teacher" {
+		t.Fatalf("role change not reflected: %s", bobMe.raw)
+	}
+
+	// Audit pagination and new admin event.
+	page1 := alice.get("/api/v1/audit/events?limit=2&offset=0")
+	expectStatus(t, page1, http.StatusOK)
+	if page1.data["limit"] != float64(2) || page1.data["offset"] != float64(0) {
+		t.Fatalf("unexpected pagination metadata: %s", page1.raw)
+	}
+	total, _ := page1.data["total"].(float64)
+	if total < 2 {
+		t.Fatalf("expected audit total >= 2: %s", page1.raw)
+	}
+	events1, _ := page1.data["events"].([]any)
+	if len(events1) != 2 {
+		t.Fatalf("expected 2 events: %s", page1.raw)
+	}
+	page2 := alice.get("/api/v1/audit/events?limit=2&offset=2")
+	expectStatus(t, page2, http.StatusOK)
+	events2, _ := page2.data["events"].([]any)
+	if len(events2) > 0 && events1[0].(map[string]any)["id"] == events2[0].(map[string]any)["id"] {
+		t.Fatalf("offset returned duplicate page: %s", page2.raw)
+	}
+	expectStatus(t, alice.get("/api/v1/audit/events?offset=-1"), http.StatusBadRequest)
+	expectStatus(t, alice.get("/api/v1/audit/events?limit=0"), http.StatusBadRequest)
+
+	allEvents := alice.get("/api/v1/audit/events?limit=200")
+	expectStatus(t, allEvents, http.StatusOK)
+	seen := map[string]bool{}
+	for _, item := range allEvents.data["events"].([]any) {
+		if action, ok := item.(map[string]any)["action"].(string); ok {
+			seen[action] = true
+		}
+	}
+	if !seen["org.member.role_updated"] {
+		t.Fatalf("missing admin audit event: %s", allEvents.raw)
+	}
+}
+
 func ptr(s string) *string { return &s }

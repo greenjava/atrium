@@ -5,14 +5,24 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/testutil"
 )
 
+type captureAudit struct {
+	events []audit.Event
+}
+
+func (c *captureAudit) Record(_ context.Context, event audit.Event) error {
+	c.events = append(c.events, event)
+	return nil
+}
+
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	db := testutil.DB(t, Migrations()...)
-	return NewService(db)
+	return NewService(db, nil)
 }
 
 func TestDefaultOrgExists(t *testing.T) {
@@ -95,5 +105,58 @@ func TestRoleIsMemberAndEnsureOwner(t *testing.T) {
 	// Promoting an existing owner again is idempotent.
 	if err := svc.EnsureOwner(ctx, "u2"); err != nil {
 		t.Fatalf("EnsureOwner again: %v", err)
+	}
+}
+
+func TestListMembersAndUpdateMemberRole(t *testing.T) {
+	db := testutil.DB(t, Migrations()...)
+	rec := &captureAudit{}
+	svc := NewService(db, rec)
+	ctx := context.Background()
+	for _, user := range []string{"u1", "u2", "u3"} {
+		if _, _, err := svc.JoinDefaultOrg(ctx, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members, err := svc.ListMembers(ctx, DefaultOrgID)
+	if err != nil || len(members) != 3 {
+		t.Fatalf("ListMembers: %+v err=%v", members, err)
+	}
+	roles := map[string]authz.Role{}
+	for _, m := range members {
+		roles[m.UserID] = m.Role
+		if m.JoinedAt == "" {
+			t.Errorf("missing joined_at for %s", m.UserID)
+		}
+	}
+	if roles["u1"] != authz.RoleOwner || roles["u2"] != authz.RoleStudent {
+		t.Fatalf("unexpected roles: %+v", roles)
+	}
+
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u1", "u2", authz.Role("bad")); !errors.Is(err, ErrInvalidRole) {
+		t.Fatalf("expected ErrInvalidRole, got %v", err)
+	}
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u1", "missing", authz.RoleTeacher); !errors.Is(err, ErrNotMember) {
+		t.Fatalf("expected ErrNotMember, got %v", err)
+	}
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u1", "u1", authz.RoleStudent); !errors.Is(err, ErrLastOwner) {
+		t.Fatalf("expected ErrLastOwner, got %v", err)
+	}
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u1", "u2", authz.RoleTeacher); err != nil {
+		t.Fatalf("UpdateMemberRole: %v", err)
+	}
+	role, err := svc.Role(ctx, DefaultOrgID, "u2")
+	if err != nil || role != authz.RoleTeacher {
+		t.Fatalf("role = %q err=%v", role, err)
+	}
+	if len(rec.events) != 1 || rec.events[0].Action != "org.member.role_updated" ||
+		rec.events[0].TargetID != "u2" || rec.events[0].Metadata["role"] != string(authz.RoleTeacher) {
+		t.Fatalf("unexpected audit events: %+v", rec.events)
+	}
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u1", "u2", authz.RoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateMemberRole(ctx, DefaultOrgID, "u2", "u1", authz.RoleTeacher); err != nil {
+		t.Fatalf("demoting one of two owners should work: %v", err)
 	}
 }

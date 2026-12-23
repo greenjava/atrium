@@ -422,20 +422,93 @@ paths:
             minimum: 1
             maximum: 200
             default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         '200':
-          description: Audit events
+          description: Audit events page
           content:
             application/json:
               schema:
                 type: object
-                required: [events]
+                required: [events, total, limit, offset]
                 properties:
                   events:
                     type: array
                     items:
                       $ref: '#/components/schemas/AuditEvent'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/Error'
         '403':
+          $ref: '#/components/responses/Error'
+  /admin/members:
+    get:
+      summary: List organization members (owner only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrgMember'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/members/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Change a member organization role (owner only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [owner, teacher, student]
+      responses:
+        '200':
+          description: Updated member
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgMember'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
   /courses/{courseId}/announcements:
     parameters:
@@ -1806,6 +1879,21 @@ components:
           type: string
           enum: [loaded, invalid]
         error:
+          type: string
+    OrgMember:
+      type: object
+      required: [user_id, email, display_name, role, joined_at]
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [owner, teacher, student]
+        joined_at:
           type: string
     AuditEvent:
       type: object

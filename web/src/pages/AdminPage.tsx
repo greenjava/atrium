@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  type ApiError,
+  type AuditEventsResponse,
+  api,
+  type MetaResponse,
+  type OrgMember,
+  type OrgRole,
+  type PluginInfo,
+} from '../api';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { useI18n } from '../i18n';
+
+const AUDIT_PAGE_SIZE = 20;
+
+export function AdminPage() {
+  const { t, lang } = useI18n();
+  const [members, setMembers] = useState<OrgMember[] | null>(null);
+  const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
+  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+  const [meta, setMeta] = useState<MetaResponse | null>(null);
+  const [health, setHealth] = useState<{ status: string; version: string } | null>(null);
+  const [auditPage, setAuditPage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | Error | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [memberData, auditData, pluginData, metaData, healthData] = await Promise.all([
+        api.listMembers(),
+        api.listAuditEvents(AUDIT_PAGE_SIZE, auditPage * AUDIT_PAGE_SIZE),
+        api.listPlugins(),
+        api.meta(),
+        api.health(),
+      ]);
+      setMembers(memberData.members);
+      setAudit(auditData);
+      setPlugins(pluginData.plugins);
+      setMeta(metaData);
+      setHealth(healthData);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    }
+  }, [auditPage, t]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const formatDate = (iso: string) => {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  };
+
+  const changeRole = async (member: OrgMember, role: OrgRole) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updateMemberRole(member.user_id, role);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pageStart = audit ? audit.offset : 0;
+  const pageEnd = audit ? Math.min(audit.offset + audit.events.length, audit.total) : 0;
+  const hasNext = audit ? audit.offset + AUDIT_PAGE_SIZE < audit.total : false;
+
+  return (
+    <div className="stack-lg">
+      <div className="page-header">
+        <div>
+          <h1>{t('admin.title')}</h1>
+        </div>
+      </div>
+      <ErrorMessage error={error} />
+
+      <section className="card stack" aria-labelledby="admin-system-heading">
+        <h2 id="admin-system-heading">{t('admin.system')}</h2>
+        <div className="badges">
+          <span className="badge">
+            {t('admin.health')}:{' '}
+            {health?.status === 'ok' ? t('admin.healthOk') : t('admin.healthUnavailable')}
+          </span>
+          <span className="badge">
+            {t('admin.version')}: {meta?.version ?? health?.version ?? '—'}
+          </span>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>{t('admin.moduleId')}</th>
+                <th>{t('admin.moduleVersion')}</th>
+                <th>{t('admin.moduleDescription')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(meta?.modules ?? []).map((mod) => (
+                <tr key={mod.id}>
+                  <td>
+                    <code>{mod.id}</code>
+                  </td>
+                  <td>{mod.version}</td>
+                  <td>{mod.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-members-heading">
+        <h2 id="admin-members-heading">{t('admin.members')}</h2>
+        {members !== null && members.length === 0 && (
+          <p className="muted">{t('admin.noMembers')}</p>
+        )}
+        {members !== null && members.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.name')}</th>
+                  <th>{t('admin.email')}</th>
+                  <th>{t('admin.role')}</th>
+                  <th>{t('admin.joined')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((member) => (
+                  <tr key={member.user_id}>
+                    <td>{member.display_name || member.user_id}</td>
+                    <td>{member.email}</td>
+                    <td>
+                      <select
+                        aria-label={t('admin.role')}
+                        value={member.role}
+                        disabled={busy}
+                        onChange={(event) => void changeRole(member, event.target.value as OrgRole)}
+                      >
+                        <option value="owner">{t('roles.owner')}</option>
+                        <option value="teacher">{t('roles.teacher')}</option>
+                        <option value="student">{t('roles.student')}</option>
+                      </select>
+                    </td>
+                    <td>{formatDate(member.joined_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-audit-heading">
+        <div className="assignment-head">
+          <h2 id="admin-audit-heading">{t('admin.audit')}</h2>
+          {audit && (
+            <span className="muted">
+              {t('admin.pageInfo', { from: pageStart + 1, to: pageEnd, total: audit.total })}
+            </span>
+          )}
+        </div>
+        {audit !== null && audit.events.length === 0 && (
+          <p className="muted">{t('admin.auditEmpty')}</p>
+        )}
+        {audit !== null && audit.events.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.time')}</th>
+                  <th>{t('admin.action')}</th>
+                  <th>{t('admin.actor')}</th>
+                  <th>{t('admin.target')}</th>
+                  <th>{t('admin.details')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {audit.events.map((event) => (
+                  <tr key={event.id}>
+                    <td>{formatDate(event.created_at)}</td>
+                    <td>
+                      <code>{event.action}</code>
+                    </td>
+                    <td>
+                      <code>{event.actor_id}</code>
+                    </td>
+                    <td>
+                      {event.target_type}: <code>{event.target_id}</code>
+                    </td>
+                    <td>
+                      <code>{JSON.stringify(event.metadata ?? {})}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            disabled={auditPage === 0 || busy}
+            onClick={() => setAuditPage((page) => Math.max(0, page - 1))}
+          >
+            {t('admin.previous')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            disabled={!hasNext || busy}
+            onClick={() => setAuditPage((page) => page + 1)}
+          >
+            {t('admin.next')}
+          </button>
+        </div>
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-plugins-heading">
+        <h2 id="admin-plugins-heading">{t('admin.plugins')}</h2>
+        {plugins !== null && plugins.length === 0 && (
+          <p className="muted">{t('admin.pluginsEmpty')}</p>
+        )}
+        {(plugins ?? []).map((plugin) => (
+          <article key={plugin.id} className="resource-item">
+            <div className="assignment-head">
+              <div>
+                <strong>{plugin.name}</strong>{' '}
+                <span className="muted">
+                  {plugin.id} · {plugin.version}
+                </span>
+                {plugin.description && <p className="muted">{plugin.description}</p>}
+              </div>
+              <span className={plugin.status === 'loaded' ? 'badge badge-accent' : 'badge'}>
+                {t('admin.status')}: {plugin.status}
+              </span>
+            </div>
+            {plugin.error && <p className="alert alert-error">{plugin.error}</p>}
+            <p className="metadata">
+              {t('admin.events')}: {(plugin.events ?? []).join(', ') || '—'} · {t('admin.actions')}:{' '}
+              {(plugin.actions ?? []).map((action) => action.name).join(', ') || '—'}
+            </p>
+          </article>
+        ))}
+      </section>
+    </div>
+  );
+}

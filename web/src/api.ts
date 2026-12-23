@@ -212,6 +212,53 @@ export interface Attempt {
   answers?: AttemptAnswer[];
 }
 
+export type OrgRole = 'owner' | 'teacher' | 'student';
+
+export interface OrgMember {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: OrgRole;
+  joined_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  org_id: string;
+  actor_id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditEventsResponse {
+  events: AuditEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PluginAction {
+  name: string;
+  description?: string;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  api_version?: number;
+  entrypoint?: string;
+  capabilities?: string[];
+  events?: string[];
+  actions?: PluginAction[];
+  status: string;
+  error?: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -435,4 +482,25 @@ export const api = {
     request<Attempt>(`/quizzes/${quizId}/attempts`, { method: 'POST', body: { answers } }),
   listAttempts: (quizId: string) => request<{ attempts: Attempt[] }>(`/quizzes/${quizId}/attempts`),
   getAttempt: (attemptId: string) => request<Attempt>(`/quiz-attempts/${attemptId}`),
+  listMembers: () => request<{ members: OrgMember[] }>('/admin/members'),
+  updateMemberRole: (userId: string, role: OrgRole) =>
+    request<OrgMember>(`/admin/members/${userId}`, { method: 'PATCH', body: { role } }),
+  listAuditEvents: (limit: number, offset: number) =>
+    request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
+  listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
+  health: async (): Promise<{ status: string; version: string }> => {
+    let response: Response;
+    try {
+      response = await fetch('/healthz', {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, 'unavailable', 'Server unavailable');
+    }
+    return (await response.json()) as { status: string; version: string };
+  },
 };

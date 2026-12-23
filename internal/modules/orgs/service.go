@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/module"
@@ -17,8 +18,19 @@ import (
 // DefaultOrgID is the single organization created for small deployments.
 const DefaultOrgID = "org_default"
 
-// ErrNotMember is returned when a user is not a member of an organization.
-var ErrNotMember = errors.New("orgs: not a member")
+// Sentinel errors.
+var (
+	ErrNotMember   = errors.New("orgs: not a member")
+	ErrInvalidRole = errors.New("orgs: invalid role")
+	ErrLastOwner   = errors.New("orgs: cannot demote the last owner")
+)
+
+// Member is an organization membership row.
+type Member struct {
+	UserID   string
+	Role     authz.Role
+	JoinedAt string
+}
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -62,12 +74,16 @@ type Membership struct {
 
 // Service implements organization and membership operations.
 type Service struct {
-	db *database.DB
+	db    *database.DB
+	audit audit.Recorder
 }
 
 // NewService returns an orgs service.
-func NewService(db *database.DB) *Service {
-	return &Service{db: db}
+func NewService(db *database.DB, recorder audit.Recorder) *Service {
+	if recorder == nil {
+		recorder = audit.NopRecorder{}
+	}
+	return &Service{db: db, audit: recorder}
 }
 
 // JoinDefaultOrg adds userID to the default organization. The first member
@@ -178,4 +194,73 @@ func (s *Service) GetOrg(ctx context.Context, orgID string) (Org, error) {
 		return Org{}, fmt.Errorf("get org: %w", err)
 	}
 	return o, nil
+}
+
+// ListMembers returns the memberships of an organization in join order.
+func (s *Service) ListMembers(ctx context.Context, orgID string) ([]Member, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT user_id, role, created_at FROM org_memberships WHERE org_id = ? ORDER BY created_at, user_id`), orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	members := make([]Member, 0)
+	for rows.Next() {
+		var m Member
+		var role string
+		if err := rows.Scan(&m.UserID, &role, &m.JoinedAt); err != nil {
+			return nil, fmt.Errorf("scan member: %w", err)
+		}
+		m.Role = authz.Role(role)
+		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate members: %w", err)
+	}
+	return members, nil
+}
+
+// UpdateMemberRole changes a member's organization role. It refuses to demote
+// the last remaining owner.
+func (s *Service) UpdateMemberRole(ctx context.Context, orgID, actorID, userID string, role authz.Role) error {
+	if !authz.Valid(role) {
+		return ErrInvalidRole
+	}
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		var current string
+		err := tx.QueryRowContext(ctx, s.db.Rebind(
+			`SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ?`), orgID, userID).Scan(&current)
+		if database.IsNoRows(err) {
+			return ErrNotMember
+		}
+		if err != nil {
+			return fmt.Errorf("lookup member: %w", err)
+		}
+		if authz.Role(current) == authz.RoleOwner && role != authz.RoleOwner {
+			var owners int
+			if err := tx.QueryRowContext(ctx, s.db.Rebind(
+				`SELECT COUNT(*) FROM org_memberships WHERE org_id = ? AND role = ?`),
+				orgID, string(authz.RoleOwner)).Scan(&owners); err != nil {
+				return fmt.Errorf("count owners: %w", err)
+			}
+			if owners <= 1 {
+				return ErrLastOwner
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.db.Rebind(
+			`UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?`),
+			string(role), orgID, userID); err != nil {
+			return fmt.Errorf("update member role: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: orgID, ActorID: actorID, Action: "org.member.role_updated",
+		TargetType: "user", TargetID: userID,
+		Metadata: map[string]any{"role": string(role)},
+	})
+	return nil
 }

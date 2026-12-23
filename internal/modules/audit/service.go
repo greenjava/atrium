@@ -83,18 +83,21 @@ func (s *Service) Record(ctx context.Context, event audit.Event) error {
 	return nil
 }
 
-// List returns recent audit entries for an organization.
-func (s *Service) List(ctx context.Context, orgID string, limit int) ([]Entry, error) {
+// List returns audit entries for an organization ordered newest first.
+func (s *Service) List(ctx context.Context, orgID string, limit, offset int) ([]Entry, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 200 {
 		limit = 200
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
 		`SELECT id, org_id, actor_id, action, target_type, target_id, metadata, created_at
-		 FROM audit_events WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`),
-		orgID, limit)
+		 FROM audit_events WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`),
+		orgID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("audit: list events: %w", err)
 	}
@@ -114,4 +117,14 @@ func (s *Service) List(ctx context.Context, orgID string, limit int) ([]Entry, e
 		return nil, fmt.Errorf("audit: iterate events: %w", err)
 	}
 	return entries, nil
+}
+
+// Count returns the number of audit events stored for an organization.
+func (s *Service) Count(ctx context.Context, orgID string) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT COUNT(*) FROM audit_events WHERE org_id = ?`), orgID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("audit: count events: %w", err)
+	}
+	return count, nil
 }

@@ -272,6 +272,17 @@ export function CoursePage() {
           <Link to={`/courses/${detail.id}/calendar`} className="btn btn-ghost">
             {t('calendar.open')}
           </Link>
+          <Link to={`/courses/${detail.id}/scorm`} className="btn btn-ghost">
+            {t('scorm.open')}
+          </Link>
+          <Link to={`/courses/${detail.id}/lti`} className="btn btn-ghost">
+            {t('lti.open')}
+          </Link>
+          {detail.can_manage && (
+            <Link to={`/courses/${detail.id}/reports`} className="btn btn-ghost">
+              {t('reports.open')}
+            </Link>
+          )}
           {detail.can_manage && (
             <Link to={`/courses/${detail.id}/groups`} className="btn btn-ghost">
               {t('groups.open')}

@@ -237,7 +237,7 @@ type Service struct {
 	files        FileStore
 	images       ImageOptions
 	now          func() time.Time
-	beforeDelete func(ctx context.Context, courseID string) error
+	beforeDelete []func(ctx context.Context, courseID string) error
 	cohorts      cohortdir.Directory
 }
 
@@ -246,9 +246,11 @@ type Service struct {
 func (s *Service) SetCohortDirectory(dir cohortdir.Directory) { s.cohorts = dir }
 
 // SetBeforeDelete registers a hook called before a course is deleted from the
-// database, so other modules can release their files.
+// database, so other modules can release their files. Hooks run in order.
 func (s *Service) SetBeforeDelete(hook func(ctx context.Context, courseID string) error) {
-	s.beforeDelete = hook
+	if hook != nil {
+		s.beforeDelete = append(s.beforeDelete, hook)
+	}
 }
 
 // NewService returns a courses service.
@@ -424,8 +426,8 @@ func (s *Service) Delete(ctx context.Context, p auth.Principal, courseID string)
 	if err != nil {
 		return err
 	}
-	if s.beforeDelete != nil {
-		if err := s.beforeDelete(ctx, courseID); err != nil {
+	for _, hook := range s.beforeDelete {
+		if err := hook(ctx, courseID); err != nil {
 			return err
 		}
 	}

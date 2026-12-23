@@ -32,7 +32,11 @@ export function QuizzesPage() {
 
   const [prompt, setPrompt] = useState('');
   const [points, setPoints] = useState('1');
+  const [questionType, setQuestionType] = useState<'multiple_choice' | 'short_answer'>(
+    'multiple_choice',
+  );
   const [multipleAnswers, setMultipleAnswers] = useState(false);
+  const [partialCredit, setPartialCredit] = useState(false);
   const [draftOptions, setDraftOptions] = useState<DraftOption[]>([
     { text: '', is_correct: true },
     { text: '', is_correct: false },
@@ -42,6 +46,10 @@ export function QuizzesPage() {
   const [quizDescription, setQuizDescription] = useState('');
   const [quizDueAt, setQuizDueAt] = useState('');
   const [quizMaxAttempts, setQuizMaxAttempts] = useState('1');
+  const [quizReviewMode, setQuizReviewMode] = useState<'immediate' | 'after_close' | 'never'>(
+    'immediate',
+  );
+  const [quizPassScore, setQuizPassScore] = useState('0');
 
   const [activeQuiz, setActiveQuiz] = useState<QuizDetail | null>(null);
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
@@ -99,7 +107,7 @@ export function QuizzesPage() {
   const addOption = () => setDraftOptions([...draftOptions, { text: '', is_correct: false }]);
 
   const removeOption = (index: number) => {
-    if (draftOptions.length <= 2) return;
+    if (draftOptions.length <= (questionType === 'short_answer' ? 1 : 2)) return;
     setDraftOptions(draftOptions.filter((_, i) => i !== index));
   };
 
@@ -138,20 +146,24 @@ export function QuizzesPage() {
     if (!id) return;
     const options: QuestionOptionInput[] = draftOptions.map((option) => ({
       text: option.text,
-      is_correct: option.is_correct,
+      is_correct: questionType === 'short_answer' ? true : option.is_correct,
     }));
     void run(
       () =>
         api.createQuestion(id, {
           prompt,
           points: Number(points),
-          multiple_answers: multipleAnswers,
+          type: questionType,
+          multiple_answers: questionType === 'short_answer' ? false : multipleAnswers,
+          partial_credit: questionType === 'short_answer' ? false : partialCredit,
           options,
         }),
       () => {
         setPrompt('');
         setPoints('1');
+        setQuestionType('multiple_choice');
         setMultipleAnswers(false);
+        setPartialCredit(false);
         setDraftOptions([
           { text: '', is_correct: true },
           { text: '', is_correct: false },
@@ -176,12 +188,16 @@ export function QuizzesPage() {
           description: quizDescription,
           due_at: dueAt,
           max_attempts: Number(quizMaxAttempts),
+          review_mode: quizReviewMode,
+          pass_score: Number(quizPassScore),
         }),
       () => {
         setQuizTitle('');
         setQuizDescription('');
         setQuizDueAt('');
         setQuizMaxAttempts('1');
+        setQuizReviewMode('immediate');
+        setQuizPassScore('0');
       },
     );
   };
@@ -306,6 +322,12 @@ export function QuizzesPage() {
       .join(', ');
   };
 
+  const reviewModeKey = (mode: Quiz['review_mode']) => {
+    if (mode === 'never') return 'quizzes.reviewNever';
+    if (mode === 'after_close') return 'quizzes.reviewAfterClose';
+    return 'quizzes.reviewImmediate';
+  };
+
   if (loading) {
     return <p className="muted">{t('common.loading')}</p>;
   }
@@ -352,9 +374,12 @@ export function QuizzesPage() {
                     <strong>{question.prompt}</strong>
                     <p className="metadata">
                       {t('questions.pointsLabel')}: {question.points} ·{' '}
-                      {question.multiple_answers
-                        ? t('questions.multipleLabel')
-                        : t('questions.correctLabel')}
+                      {question.type === 'short_answer'
+                        ? t('questions.shortAnswerLabel')
+                        : question.multiple_answers
+                          ? t('questions.multipleLabel')
+                          : t('questions.correctLabel')}
+                      {question.partial_credit ? ` · ${t('questions.partialCreditLabel')}` : ''}
                     </p>
                   </div>
                   <button
@@ -394,6 +419,29 @@ export function QuizzesPage() {
             </label>
             <div className="form-grid two-col-compact">
               <label className="field">
+                <span>{t('questions.typeLabel')}</span>
+                <select
+                  value={questionType}
+                  onChange={(event) => {
+                    const next = event.target.value as 'multiple_choice' | 'short_answer';
+                    setQuestionType(next);
+                    if (next === 'short_answer') {
+                      setMultipleAnswers(false);
+                      setPartialCredit(false);
+                      setDraftOptions([{ text: '', is_correct: true }]);
+                    } else {
+                      setDraftOptions([
+                        { text: '', is_correct: true },
+                        { text: '', is_correct: false },
+                      ]);
+                    }
+                  }}
+                >
+                  <option value="multiple_choice">{t('questions.typeMultipleChoice')}</option>
+                  <option value="short_answer">{t('questions.typeShortAnswer')}</option>
+                </select>
+              </label>
+              <label className="field">
                 <span>{t('questions.pointsLabel')}</span>
                 <input
                   required
@@ -405,21 +453,38 @@ export function QuizzesPage() {
                   onChange={(event) => setPoints(event.target.value)}
                 />
               </label>
-              <label className="field checkbox-field">
-                <input
-                  type="checkbox"
-                  checked={multipleAnswers}
-                  onChange={(event) => toggleMultiple(event.target.checked)}
-                />
-                <span>{t('questions.multipleLabel')}</span>
-              </label>
+              {questionType === 'multiple_choice' && (
+                <>
+                  <label className="field checkbox-field">
+                    <input
+                      type="checkbox"
+                      checked={multipleAnswers}
+                      onChange={(event) => toggleMultiple(event.target.checked)}
+                    />
+                    <span>{t('questions.multipleLabel')}</span>
+                  </label>
+                  <label className="field checkbox-field">
+                    <input
+                      type="checkbox"
+                      checked={partialCredit}
+                      disabled={!multipleAnswers}
+                      onChange={(event) => setPartialCredit(event.target.checked)}
+                    />
+                    <span>{t('questions.partialCreditLabel')}</span>
+                  </label>
+                </>
+              )}
             </div>
             <div className="stack">
               {draftOptions.map((option, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: draft options have no stable id
                 <div key={index} className="option-row">
                   <label className="field">
-                    <span>{t('questions.optionLabel', { index: index + 1 })}</span>
+                    <span>
+                      {questionType === 'short_answer'
+                        ? t('questions.acceptedAnswerLabel', { index: index + 1 })
+                        : t('questions.optionLabel', { index: index + 1 })}
+                    </span>
                     <input
                       required
                       maxLength={500}
@@ -427,15 +492,17 @@ export function QuizzesPage() {
                       onChange={(event) => updateOption(index, { text: event.target.value })}
                     />
                   </label>
-                  <label className="checkbox-field">
-                    <input
-                      type="checkbox"
-                      checked={option.is_correct}
-                      onChange={(event) => setCorrect(index, event.target.checked)}
-                    />
-                    <span>{t('questions.correctLabel')}</span>
-                  </label>
-                  {draftOptions.length > 2 && (
+                  {questionType === 'multiple_choice' && (
+                    <label className="checkbox-field">
+                      <input
+                        type="checkbox"
+                        checked={option.is_correct}
+                        onChange={(event) => setCorrect(index, event.target.checked)}
+                      />
+                      <span>{t('questions.correctLabel')}</span>
+                    </label>
+                  )}
+                  {draftOptions.length > (questionType === 'short_answer' ? 1 : 2) && (
                     <button
                       type="button"
                       className="btn btn-small btn-ghost"
@@ -478,6 +545,10 @@ export function QuizzesPage() {
                     used: quiz.my_attempts_used,
                     max: quiz.max_attempts,
                   })}
+                  {quiz.pass_score > 0
+                    ? ` · ${t('quizzes.passScoreLabel', { score: quiz.pass_score })}`
+                    : ''}
+                  {` · ${t(reviewModeKey(quiz.review_mode))}`}
                 </p>
               </div>
               <div className="form-actions">
@@ -557,6 +628,30 @@ export function QuizzesPage() {
                   onChange={(event) => setQuizMaxAttempts(event.target.value)}
                 />
               </label>
+              <label className="field">
+                <span>{t('quizzes.reviewModeLabel')}</span>
+                <select
+                  value={quizReviewMode}
+                  onChange={(event) =>
+                    setQuizReviewMode(event.target.value as 'immediate' | 'after_close' | 'never')
+                  }
+                >
+                  <option value="immediate">{t('quizzes.reviewImmediate')}</option>
+                  <option value="after_close">{t('quizzes.reviewAfterClose')}</option>
+                  <option value="never">{t('quizzes.reviewNever')}</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>{t('quizzes.passScoreLabel')}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  value={quizPassScore}
+                  onChange={(event) => setQuizPassScore(event.target.value)}
+                />
+              </label>
             </div>
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -629,19 +724,35 @@ export function QuizzesPage() {
                     <legend>
                       {question.position}. {question.prompt} ({question.points})
                     </legend>
-                    {question.options.map((option) => (
-                      <label key={option.id} className="option-choice">
+                    {question.type === 'short_answer' ? (
+                      <label className="field">
+                        <span>{t('questions.shortAnswerLabel')}</span>
                         <input
-                          type={question.multiple_answers ? 'checkbox' : 'radio'}
-                          name={`question-${question.id}`}
-                          checked={selected.includes(option.id)}
+                          maxLength={500}
+                          value={selected[0] ?? ''}
                           onChange={(event) =>
-                            toggleAnswer(question, option.id, event.target.checked)
+                            setAnswers({
+                              ...answers,
+                              [question.id]: event.target.value ? [event.target.value] : [],
+                            })
                           }
                         />
-                        <span>{option.text}</span>
                       </label>
-                    ))}
+                    ) : (
+                      question.options.map((option) => (
+                        <label key={option.id} className="option-choice">
+                          <input
+                            type={question.multiple_answers ? 'checkbox' : 'radio'}
+                            name={`question-${question.id}`}
+                            checked={selected.includes(option.id)}
+                            onChange={(event) =>
+                              toggleAnswer(question, option.id, event.target.checked)
+                            }
+                          />
+                          <span>{option.text}</span>
+                        </label>
+                      ))
+                    )}
                   </fieldset>
                 );
               })}
@@ -664,8 +775,16 @@ export function QuizzesPage() {
             <div className="attempt-result">
               <h3>{t('quizzes.result')}</h3>
               <p className="attempt-score">
-                {t('quizzes.score', { score: attemptResult.score, max: attemptResult.max_score })}
+                {t('quizzes.score', { score: attemptResult.score, max: attemptResult.max_score })}{' '}
+                {activeQuiz.pass_score > 0 && (
+                  <span className={attemptResult.passed ? 'badge badge-accent' : 'badge'}>
+                    {attemptResult.passed ? t('quizzes.passed') : t('quizzes.notPassed')}
+                  </span>
+                )}
               </p>
+              {attemptResult.answers === undefined && (
+                <p className="muted">{t('quizzes.answersHidden')}</p>
+              )}
               {(attemptResult.answers ?? []).map((answer) => {
                 const question = activeQuiz.questions.find((q) => q.id === answer.question_id);
                 const correct = answer.awarded_points === answer.points && answer.points > 0;
@@ -720,6 +839,14 @@ export function QuizzesPage() {
                       <span className="badge">
                         {t('quizzes.score', { score: attempt.score, max: attempt.max_score })}
                       </span>
+                      {activeQuiz.pass_score > 0 && (
+                        <>
+                          {' '}
+                          <span className={attempt.passed ? 'badge badge-accent' : 'badge'}>
+                            {attempt.passed ? t('quizzes.passed') : t('quizzes.notPassed')}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </li>
                 ))}

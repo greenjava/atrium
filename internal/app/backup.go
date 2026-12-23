@@ -43,7 +43,11 @@ func (a *App) backupFileKeys(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(courseKeys, assignmentKeys...), nil
+	scormKeys, err := a.scormSvc.BackupFileKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(courseKeys, assignmentKeys...), scormKeys...), nil
 }
 
 // CreateBackup implements the backup module Creator contract and records an

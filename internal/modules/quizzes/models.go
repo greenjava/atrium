@@ -48,17 +48,32 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
-		panic(fmt.Sprintf("quizzes: read migration: %v", err))
+		panic(fmt.Sprintf("quizzes: read migration 0001: %v", err))
 	}
-	return []database.Migration{{
-		Module:  "quizzes",
-		Version: 1,
-		Name:    "init",
-		SQL:     string(sql),
-	}}
+	second, err := migrationsFS.ReadFile("migrations/0002_advanced.sql")
+	if err != nil {
+		panic(fmt.Sprintf("quizzes: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "quizzes", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "quizzes", Version: 2, Name: "advanced", SQL: string(second)},
+	}
 }
+
+// Question types.
+const (
+	QuestionTypeMultipleChoice = "multiple_choice"
+	QuestionTypeShortAnswer    = "short_answer"
+)
+
+// Quiz review modes.
+const (
+	ReviewImmediate  = "immediate"
+	ReviewAfterClose = "after_close"
+	ReviewNever      = "never"
+)
 
 // QuestionOption is a single choice of a multiple-choice question.
 type QuestionOption struct {
@@ -74,7 +89,9 @@ type Question struct {
 	CourseID        string           `json:"course_id"`
 	Prompt          string           `json:"prompt"`
 	Points          int              `json:"points"`
+	Type            string           `json:"type"`
 	MultipleAnswers bool             `json:"multiple_answers"`
+	PartialCredit   bool             `json:"partial_credit"`
 	Options         []QuestionOption `json:"options"`
 	CreatedBy       string           `json:"created_by"`
 	CreatedAt       string           `json:"created_at"`
@@ -91,7 +108,9 @@ type QuestionOptionInput struct {
 type QuestionInput struct {
 	Prompt          string                `json:"prompt"`
 	Points          int                   `json:"points"`
+	Type            string                `json:"type"`
 	MultipleAnswers bool                  `json:"multiple_answers"`
+	PartialCredit   bool                  `json:"partial_credit"`
 	Options         []QuestionOptionInput `json:"options"`
 }
 
@@ -103,6 +122,8 @@ type Quiz struct {
 	Description    string `json:"description"`
 	DueAt          string `json:"due_at"`
 	MaxAttempts    int    `json:"max_attempts"`
+	ReviewMode     string `json:"review_mode"`
+	PassScore      int    `json:"pass_score"`
 	QuestionCount  int    `json:"question_count"`
 	MaxScore       int    `json:"max_score"`
 	CanManage      bool   `json:"can_manage"`
@@ -118,7 +139,9 @@ type QuizQuestion struct {
 	ID              string           `json:"id"`
 	Prompt          string           `json:"prompt"`
 	Points          int              `json:"points"`
+	Type            string           `json:"type"`
 	MultipleAnswers bool             `json:"multiple_answers"`
+	PartialCredit   bool             `json:"partial_credit"`
 	Position        int              `json:"position"`
 	Options         []QuestionOption `json:"options"`
 }
@@ -135,6 +158,8 @@ type CreateQuizInput struct {
 	Description string `json:"description"`
 	DueAt       string `json:"due_at"`
 	MaxAttempts int    `json:"max_attempts"`
+	ReviewMode  string `json:"review_mode"`
+	PassScore   int    `json:"pass_score"`
 }
 
 // UpdateQuizInput is the payload for updating a quiz.
@@ -143,6 +168,8 @@ type UpdateQuizInput struct {
 	Description *string `json:"description"`
 	DueAt       *string `json:"due_at"`
 	MaxAttempts *int    `json:"max_attempts"`
+	ReviewMode  *string `json:"review_mode"`
+	PassScore   *int    `json:"pass_score"`
 }
 
 // SetQuestionsInput is the payload for selecting quiz questions.
@@ -167,6 +194,7 @@ type Attempt struct {
 	SubmittedAt string          `json:"submitted_at"`
 	Score       int             `json:"score"`
 	MaxScore    int             `json:"max_score"`
+	Passed      bool            `json:"passed"`
 	Email       string          `json:"email,omitempty"`
 	DisplayName string          `json:"display_name,omitempty"`
 	Answers     []AttemptAnswer `json:"answers,omitempty"`

@@ -535,3 +535,179 @@ func TestAttemptGradingAndAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvancedQuizFeatures(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	partialQ, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", QuestionInput{
+		Prompt: "Select primes", Points: 4, MultipleAnswers: true, PartialCredit: true,
+		Options: []QuestionOptionInput{
+			{Text: "2", IsCorrect: true}, {Text: "3", IsCorrect: true}, {Text: "4", IsCorrect: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create partial question: %v", err)
+	}
+	if !partialQ.PartialCredit || partialQ.Type != QuestionTypeMultipleChoice {
+		t.Fatalf("unexpected question: %+v", partialQ)
+	}
+	quiz, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", CreateQuizInput{
+		Title: "Partial quiz", MaxAttempts: 3, PassScore: 3, ReviewMode: ReviewImmediate,
+	})
+	if err != nil {
+		t.Fatalf("create quiz: %v", err)
+	}
+	if quiz.PassScore != 3 || quiz.ReviewMode != ReviewImmediate {
+		t.Fatalf("unexpected quiz: %+v", quiz)
+	}
+	if _, err := e.svc.SetQuizQuestions(ctx, e.teacher, quiz.ID, SetQuestionsInput{QuestionIDs: []string{partialQ.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	var firstID, secondID string
+	for _, opt := range partialQ.Options {
+		if opt.Text == "2" {
+			firstID = opt.ID
+		}
+		if opt.Text == "3" {
+			secondID = opt.ID
+		}
+	}
+	attempt, err := e.svc.SubmitAttempt(ctx, e.student, quiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{partialQ.ID: {firstID}},
+	})
+	if err != nil {
+		t.Fatalf("partial attempt: %v", err)
+	}
+	if attempt.Score != 2 || attempt.MaxScore != 4 || attempt.Passed {
+		t.Fatalf("expected partial score 2/4 not passed: %+v", attempt)
+	}
+	if len(attempt.Answers) != 1 || attempt.Answers[0].AwardedPoints != 2 {
+		t.Fatalf("unexpected answers: %+v", attempt.Answers)
+	}
+	full, err := e.svc.SubmitAttempt(ctx, e.student, quiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{partialQ.ID: {firstID, secondID}},
+	})
+	if err != nil {
+		t.Fatalf("full attempt: %v", err)
+	}
+	if full.Score != 4 || !full.Passed {
+		t.Fatalf("expected full score and passed: %+v", full)
+	}
+	// Wrong option cancels a correct one under partial credit.
+	wrongID := ""
+	for _, opt := range partialQ.Options {
+		if opt.Text == "4" {
+			wrongID = opt.ID
+		}
+	}
+	third, err := e.svc.SubmitAttempt(ctx, e.student, quiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{partialQ.ID: {firstID, wrongID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Score != 0 || third.Passed {
+		t.Fatalf("expected 0 with one right and one wrong: %+v", third)
+	}
+
+	// Short-answer question with case-insensitive matching.
+	shortQ, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", QuestionInput{
+		Prompt: "Capital of France?", Points: 2, Type: QuestionTypeShortAnswer,
+		Options: []QuestionOptionInput{{Text: "Paris", IsCorrect: true}},
+	})
+	if err != nil {
+		t.Fatalf("create short answer: %v", err)
+	}
+	if shortQ.Type != QuestionTypeShortAnswer || shortQ.MultipleAnswers || shortQ.PartialCredit {
+		t.Fatalf("unexpected short answer question: %+v", shortQ)
+	}
+	shortQuiz, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", CreateQuizInput{Title: "Short quiz", MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetQuizQuestions(ctx, e.teacher, shortQuiz.ID, SetQuestionsInput{QuestionIDs: []string{shortQ.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	shortAttempt, err := e.svc.SubmitAttempt(ctx, e.student, shortQuiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{shortQ.ID: {"  paris "}},
+	})
+	if err != nil {
+		t.Fatalf("short attempt: %v", err)
+	}
+	if shortAttempt.Score != 2 || len(shortAttempt.Answers) != 1 ||
+		shortAttempt.Answers[0].SelectedOptionIDs[0] != "paris" ||
+		shortAttempt.Answers[0].CorrectOptionIDs[0] != "Paris" {
+		t.Fatalf("unexpected short answer attempt: %+v", shortAttempt)
+	}
+
+	// Review mode "never" hides answers from students but not managers.
+	neverQuiz, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", CreateQuizInput{Title: "Never review", ReviewMode: ReviewNever})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetQuizQuestions(ctx, e.teacher, neverQuiz.ID, SetQuestionsInput{QuestionIDs: []string{shortQ.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := e.svc.SubmitAttempt(ctx, e.student, neverQuiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{shortQ.ID: {"Paris"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden.Answers != nil {
+		t.Fatalf("student should not see answers: %+v", hidden.Answers)
+	}
+	studentGet, err := e.svc.GetAttempt(ctx, e.student, hidden.ID)
+	if err != nil || studentGet.Answers != nil {
+		t.Fatalf("student GetAttempt should hide answers: %+v err=%v", studentGet, err)
+	}
+	teacherGet, err := e.svc.GetAttempt(ctx, e.teacher, hidden.ID)
+	if err != nil || len(teacherGet.Answers) != 1 {
+		t.Fatalf("manager GetAttempt should include answers: %+v err=%v", teacherGet, err)
+	}
+
+	// Review mode "after_close" unlocks once the due date has passed.
+	*e.now = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	future := e.now.Add(time.Hour).Format(time.RFC3339)
+	closedQuiz, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", CreateQuizInput{
+		Title: "After close", DueAt: future, ReviewMode: ReviewAfterClose,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.SetQuizQuestions(ctx, e.teacher, closedQuiz.ID, SetQuestionsInput{QuestionIDs: []string{shortQ.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	closedAttempt, err := e.svc.SubmitAttempt(ctx, e.student, closedQuiz.ID, SubmitAttemptInput{
+		Answers: map[string][]string{shortQ.ID: {"Paris"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closedAttempt.Answers != nil {
+		t.Fatal("answers should stay hidden before due date")
+	}
+	*e.now = e.now.Add(2 * time.Hour)
+	unlocked, err := e.svc.GetAttempt(ctx, e.student, closedAttempt.ID)
+	if err != nil || len(unlocked.Answers) != 1 {
+		t.Fatalf("answers should unlock after close: %+v err=%v", unlocked, err)
+	}
+
+	for _, in := range []QuestionInput{
+		{Prompt: "Bad", Type: "essay", Options: []QuestionOptionInput{{Text: "A", IsCorrect: true}}},
+		{Prompt: "Bad", Type: QuestionTypeShortAnswer, Options: nil},
+	} {
+		if _, err := e.svc.CreateQuestion(ctx, e.teacher, "course1", in); err == nil {
+			t.Fatalf("expected validation error for %+v", in)
+		}
+	}
+	for _, in := range []CreateQuizInput{
+		{Title: "Bad review", ReviewMode: "sometimes"},
+		{Title: "Bad pass", PassScore: -1},
+	} {
+		if _, err := e.svc.CreateQuiz(ctx, e.teacher, "course1", in); err == nil {
+			t.Fatalf("expected validation error for %+v", in)
+		}
+	}
+}

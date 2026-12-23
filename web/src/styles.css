@@ -952,3 +952,11 @@ a:focus-visible {
     margin-left: 0;
   }
 }
+
+.scorm-frame {
+  width: 100%;
+  height: 75vh;
+  border: 1px solid var(--border, #d8dee9);
+  border-radius: 8px;
+  background: #fff;
+}

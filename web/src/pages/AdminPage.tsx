@@ -6,6 +6,7 @@ import {
   type Cohort,
   type Invitation,
   type JobsResponse,
+  type LtiTool,
   type MetaResponse,
   type OrgMember,
   type OrgRole,
@@ -31,6 +32,12 @@ export function AdminPage() {
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [jobs, setJobs] = useState<JobsResponse | null>(null);
+  const [ltiTools, setLtiTools] = useState<LtiTool[] | null>(null);
+  const [ltiName, setLtiName] = useState('');
+  const [ltiClientId, setLtiClientId] = useState('');
+  const [ltiDeploymentId, setLtiDeploymentId] = useState('');
+  const [ltiInitiateUrl, setLtiInitiateUrl] = useState('');
+  const [ltiLaunchUrl, setLtiLaunchUrl] = useState('');
   const [health, setHealth] = useState<{ status: string; version: string } | null>(null);
   const [auditPage, setAuditPage] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -47,6 +54,7 @@ export function AdminPage() {
         metaData,
         healthData,
         jobsData,
+        ltiData,
       ] = await Promise.all([
         api.listMembers(),
         api.listInvitations(),
@@ -56,6 +64,7 @@ export function AdminPage() {
         api.meta(),
         api.health(),
         api.listAdminJobs(),
+        api.listLtiTools(),
       ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
@@ -65,6 +74,7 @@ export function AdminPage() {
       setMeta(metaData);
       setHealth(healthData);
       setJobs(jobsData);
+      setLtiTools(ltiData.tools);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -172,6 +182,45 @@ export function AdminPage() {
     try {
       await api.setCohortMembers(cohortId, cohortDraftMembers);
       setEditingCohortId(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createLtiTool = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createLtiTool({
+        name: ltiName,
+        client_id: ltiClientId,
+        deployment_id: ltiDeploymentId,
+        initiate_login_url: ltiInitiateUrl,
+        launch_url: ltiLaunchUrl,
+      });
+      setLtiName('');
+      setLtiClientId('');
+      setLtiDeploymentId('');
+      setLtiInitiateUrl('');
+      setLtiLaunchUrl('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(t('common.error')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteLtiTool = async (toolId: string) => {
+    if (!window.confirm(t('admin.ltiDeleteConfirm'))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteLtiTool(toolId);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -585,6 +634,102 @@ export function AdminPage() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="card stack" aria-labelledby="admin-lti-heading">
+        <h2 id="admin-lti-heading">{t('admin.ltiTools')}</h2>
+        <p className="muted">{t('admin.ltiHint')}</p>
+        {ltiTools !== null && ltiTools.length === 0 && (
+          <p className="muted">{t('admin.ltiEmpty')}</p>
+        )}
+        {ltiTools !== null && ltiTools.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t('admin.name')}</th>
+                  <th>{t('admin.ltiClientId')}</th>
+                  <th>{t('admin.ltiLaunchUrl')}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {ltiTools.map((tool) => (
+                  <tr key={tool.id}>
+                    <td>{tool.name}</td>
+                    <td>
+                      <code>{tool.client_id}</code>
+                    </td>
+                    <td>
+                      <code>{tool.launch_url}</code>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-ghost"
+                        disabled={busy}
+                        onClick={() => void deleteLtiTool(tool.id)}
+                      >
+                        {t('common.delete')}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <form className="form form-inline" onSubmit={createLtiTool}>
+          <label className="field">
+            <span>{t('admin.ltiName')}</span>
+            <input
+              required
+              maxLength={200}
+              value={ltiName}
+              onChange={(event) => setLtiName(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.ltiClientId')}</span>
+            <input
+              required
+              maxLength={200}
+              value={ltiClientId}
+              onChange={(event) => setLtiClientId(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.ltiDeploymentId')}</span>
+            <input
+              maxLength={200}
+              value={ltiDeploymentId}
+              onChange={(event) => setLtiDeploymentId(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.ltiInitiateUrl')}</span>
+            <input
+              required
+              type="url"
+              value={ltiInitiateUrl}
+              onChange={(event) => setLtiInitiateUrl(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.ltiLaunchUrl')}</span>
+            <input
+              required
+              type="url"
+              value={ltiLaunchUrl}
+              onChange={(event) => setLtiLaunchUrl(event.target.value)}
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {t('admin.ltiCreate')}
+            </button>
+          </div>
+        </form>
       </section>
 
       <section className="card stack" aria-labelledby="admin-plugins-heading">

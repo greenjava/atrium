@@ -24,9 +24,10 @@ func newRepository(db *database.DB) *repository {
 func (r *repository) CreateQuestionWithOptions(ctx context.Context, q Question) error {
 	return r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, r.db.Rebind(
-			`INSERT INTO questions (id, course_id, prompt, points, multiple_answers, created_by, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-			q.ID, q.CourseID, q.Prompt, q.Points, toIntBool(q.MultipleAnswers), q.CreatedBy, q.CreatedAt, q.UpdatedAt); err != nil {
+			`INSERT INTO questions (id, course_id, prompt, points, type, multiple_answers, partial_credit, created_by, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			q.ID, q.CourseID, q.Prompt, q.Points, q.Type, toIntBool(q.MultipleAnswers), toIntBool(q.PartialCredit),
+			q.CreatedBy, q.CreatedAt, q.UpdatedAt); err != nil {
 			return fmt.Errorf("quizzes: insert question: %w", err)
 		}
 		return r.insertOptions(ctx, tx, q.ID, q.Options)
@@ -46,11 +47,12 @@ func (r *repository) insertOptions(ctx context.Context, tx *sql.Tx, questionID s
 
 func (r *repository) GetQuestion(ctx context.Context, id string) (Question, error) {
 	var q Question
-	var multiple int
+	var multiple, partial int
 	err := r.db.QueryRowContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, prompt, points, multiple_answers, created_by, created_at, updated_at
+		`SELECT id, course_id, prompt, points, type, multiple_answers, partial_credit, created_by, created_at, updated_at
 		 FROM questions WHERE id = ?`), id).
-		Scan(&q.ID, &q.CourseID, &q.Prompt, &q.Points, &multiple, &q.CreatedBy, &q.CreatedAt, &q.UpdatedAt)
+		Scan(&q.ID, &q.CourseID, &q.Prompt, &q.Points, &q.Type, &multiple, &partial,
+			&q.CreatedBy, &q.CreatedAt, &q.UpdatedAt)
 	if database.IsNoRows(err) {
 		return Question{}, ErrQuestionNotFound
 	}
@@ -58,12 +60,13 @@ func (r *repository) GetQuestion(ctx context.Context, id string) (Question, erro
 		return Question{}, fmt.Errorf("quizzes: get question: %w", err)
 	}
 	q.MultipleAnswers = multiple != 0
+	q.PartialCredit = partial != 0
 	return q, nil
 }
 
 func (r *repository) ListQuestionsByCourse(ctx context.Context, courseID string) ([]Question, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, prompt, points, multiple_answers, created_by, created_at, updated_at
+		`SELECT id, course_id, prompt, points, type, multiple_answers, partial_credit, created_by, created_at, updated_at
 		 FROM questions WHERE course_id = ? ORDER BY created_at, id`), courseID)
 	if err != nil {
 		return nil, fmt.Errorf("quizzes: list questions: %w", err)
@@ -72,11 +75,13 @@ func (r *repository) ListQuestionsByCourse(ctx context.Context, courseID string)
 	out := make([]Question, 0)
 	for rows.Next() {
 		var q Question
-		var multiple int
-		if err := rows.Scan(&q.ID, &q.CourseID, &q.Prompt, &q.Points, &multiple, &q.CreatedBy, &q.CreatedAt, &q.UpdatedAt); err != nil {
+		var multiple, partial int
+		if err := rows.Scan(&q.ID, &q.CourseID, &q.Prompt, &q.Points, &q.Type, &multiple, &partial,
+			&q.CreatedBy, &q.CreatedAt, &q.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("quizzes: scan question: %w", err)
 		}
 		q.MultipleAnswers = multiple != 0
+		q.PartialCredit = partial != 0
 		out = append(out, q)
 	}
 	if err := rows.Err(); err != nil {
@@ -112,8 +117,8 @@ func (r *repository) ListOptions(ctx context.Context, questionID string) ([]Ques
 func (r *repository) UpdateQuestionWithOptions(ctx context.Context, q Question) error {
 	return r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, r.db.Rebind(
-			`UPDATE questions SET prompt = ?, points = ?, multiple_answers = ?, updated_at = ? WHERE id = ?`),
-			q.Prompt, q.Points, toIntBool(q.MultipleAnswers), q.UpdatedAt, q.ID)
+			`UPDATE questions SET prompt = ?, points = ?, type = ?, multiple_answers = ?, partial_credit = ?, updated_at = ? WHERE id = ?`),
+			q.Prompt, q.Points, q.Type, toIntBool(q.MultipleAnswers), toIntBool(q.PartialCredit), q.UpdatedAt, q.ID)
 		if err != nil {
 			return fmt.Errorf("quizzes: update question: %w", err)
 		}
@@ -145,10 +150,10 @@ func (r *repository) QuestionInUse(ctx context.Context, questionID string) (bool
 
 func (r *repository) InsertQuiz(ctx context.Context, quiz Quiz) error {
 	_, err := r.db.ExecContext(ctx, r.db.Rebind(
-		`INSERT INTO quizzes (id, course_id, title, description, due_at, max_attempts, created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		`INSERT INTO quizzes (id, course_id, title, description, due_at, max_attempts, review_mode, pass_score, created_by, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		quiz.ID, quiz.CourseID, quiz.Title, quiz.Description, quiz.DueAt, quiz.MaxAttempts,
-		quiz.CreatedBy, quiz.CreatedAt, quiz.UpdatedAt)
+		quiz.ReviewMode, quiz.PassScore, quiz.CreatedBy, quiz.CreatedAt, quiz.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("quizzes: insert quiz: %w", err)
 	}
@@ -158,10 +163,10 @@ func (r *repository) InsertQuiz(ctx context.Context, quiz Quiz) error {
 func (r *repository) GetQuiz(ctx context.Context, id string) (Quiz, error) {
 	var quiz Quiz
 	err := r.db.QueryRowContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, title, description, due_at, max_attempts, created_by, created_at, updated_at
+		`SELECT id, course_id, title, description, due_at, max_attempts, review_mode, pass_score, created_by, created_at, updated_at
 		 FROM quizzes WHERE id = ?`), id).
 		Scan(&quiz.ID, &quiz.CourseID, &quiz.Title, &quiz.Description, &quiz.DueAt, &quiz.MaxAttempts,
-			&quiz.CreatedBy, &quiz.CreatedAt, &quiz.UpdatedAt)
+			&quiz.ReviewMode, &quiz.PassScore, &quiz.CreatedBy, &quiz.CreatedAt, &quiz.UpdatedAt)
 	if database.IsNoRows(err) {
 		return Quiz{}, ErrQuizNotFound
 	}
@@ -173,7 +178,7 @@ func (r *repository) GetQuiz(ctx context.Context, id string) (Quiz, error) {
 
 func (r *repository) ListQuizzesByCourse(ctx context.Context, courseID string) ([]Quiz, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT id, course_id, title, description, due_at, max_attempts, created_by, created_at, updated_at
+		`SELECT id, course_id, title, description, due_at, max_attempts, review_mode, pass_score, created_by, created_at, updated_at
 		 FROM quizzes WHERE course_id = ? ORDER BY created_at DESC, id DESC`), courseID)
 	if err != nil {
 		return nil, fmt.Errorf("quizzes: list quizzes: %w", err)
@@ -183,7 +188,7 @@ func (r *repository) ListQuizzesByCourse(ctx context.Context, courseID string) (
 	for rows.Next() {
 		var quiz Quiz
 		if err := rows.Scan(&quiz.ID, &quiz.CourseID, &quiz.Title, &quiz.Description, &quiz.DueAt,
-			&quiz.MaxAttempts, &quiz.CreatedBy, &quiz.CreatedAt, &quiz.UpdatedAt); err != nil {
+			&quiz.MaxAttempts, &quiz.ReviewMode, &quiz.PassScore, &quiz.CreatedBy, &quiz.CreatedAt, &quiz.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("quizzes: scan quiz: %w", err)
 		}
 		out = append(out, quiz)
@@ -194,10 +199,10 @@ func (r *repository) ListQuizzesByCourse(ctx context.Context, courseID string) (
 	return out, nil
 }
 
-func (r *repository) UpdateQuiz(ctx context.Context, id, title, description, dueAt string, maxAttempts int, updatedAt string) error {
+func (r *repository) UpdateQuiz(ctx context.Context, id, title, description, dueAt string, maxAttempts int, reviewMode string, passScore int, updatedAt string) error {
 	res, err := r.db.ExecContext(ctx, r.db.Rebind(
-		`UPDATE quizzes SET title = ?, description = ?, due_at = ?, max_attempts = ?, updated_at = ? WHERE id = ?`),
-		title, description, dueAt, maxAttempts, updatedAt, id)
+		`UPDATE quizzes SET title = ?, description = ?, due_at = ?, max_attempts = ?, review_mode = ?, pass_score = ?, updated_at = ? WHERE id = ?`),
+		title, description, dueAt, maxAttempts, reviewMode, passScore, updatedAt, id)
 	if err != nil {
 		return fmt.Errorf("quizzes: update quiz: %w", err)
 	}
@@ -243,7 +248,7 @@ func (r *repository) QuizStatsByCourse(ctx context.Context, courseID string) (ma
 
 func (r *repository) ListQuizQuestions(ctx context.Context, quizID string) ([]QuizQuestion, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT qu.id, qu.prompt, qu.points, qu.multiple_answers, qq.position
+		`SELECT qu.id, qu.prompt, qu.points, qu.type, qu.multiple_answers, qu.partial_credit, qq.position
 		 FROM quiz_questions qq
 		 JOIN questions qu ON qu.id = qq.question_id
 		 WHERE qq.quiz_id = ?
@@ -255,11 +260,12 @@ func (r *repository) ListQuizQuestions(ctx context.Context, quizID string) ([]Qu
 	out := make([]QuizQuestion, 0)
 	for rows.Next() {
 		var q QuizQuestion
-		var multiple int
-		if err := rows.Scan(&q.ID, &q.Prompt, &q.Points, &multiple, &q.Position); err != nil {
+		var multiple, partial int
+		if err := rows.Scan(&q.ID, &q.Prompt, &q.Points, &q.Type, &multiple, &partial, &q.Position); err != nil {
 			return nil, fmt.Errorf("quizzes: scan quiz question: %w", err)
 		}
 		q.MultipleAnswers = multiple != 0
+		q.PartialCredit = partial != 0
 		out = append(out, q)
 	}
 	if err := rows.Err(); err != nil {
@@ -322,9 +328,10 @@ func (r *repository) CountAttemptsByQuizForUser(ctx context.Context, courseID, u
 func (r *repository) InsertAttemptWithAnswers(ctx context.Context, attempt Attempt, answers []AttemptAnswer) error {
 	return r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, r.db.Rebind(
-			`INSERT INTO quiz_attempts (id, quiz_id, user_id, submitted_at, score, max_score)
-			 VALUES (?, ?, ?, ?, ?, ?)`),
-			attempt.ID, attempt.QuizID, attempt.UserID, attempt.SubmittedAt, attempt.Score, attempt.MaxScore); err != nil {
+			`INSERT INTO quiz_attempts (id, quiz_id, user_id, submitted_at, score, max_score, passed)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`),
+			attempt.ID, attempt.QuizID, attempt.UserID, attempt.SubmittedAt, attempt.Score, attempt.MaxScore,
+			toIntBool(attempt.Passed)); err != nil {
 			return fmt.Errorf("quizzes: insert attempt: %w", err)
 		}
 		for _, answer := range answers {
@@ -342,21 +349,23 @@ func (r *repository) InsertAttemptWithAnswers(ctx context.Context, attempt Attem
 
 func (r *repository) GetAttempt(ctx context.Context, id string) (Attempt, error) {
 	var a Attempt
+	var passed int
 	err := r.db.QueryRowContext(ctx, r.db.Rebind(
-		`SELECT id, quiz_id, user_id, submitted_at, score, max_score FROM quiz_attempts WHERE id = ?`), id).
-		Scan(&a.ID, &a.QuizID, &a.UserID, &a.SubmittedAt, &a.Score, &a.MaxScore)
+		`SELECT id, quiz_id, user_id, submitted_at, score, max_score, passed FROM quiz_attempts WHERE id = ?`), id).
+		Scan(&a.ID, &a.QuizID, &a.UserID, &a.SubmittedAt, &a.Score, &a.MaxScore, &passed)
 	if database.IsNoRows(err) {
 		return Attempt{}, ErrAttemptNotFound
 	}
 	if err != nil {
 		return Attempt{}, fmt.Errorf("quizzes: get attempt: %w", err)
 	}
+	a.Passed = passed != 0
 	return a, nil
 }
 
 func (r *repository) ListAttemptsByQuiz(ctx context.Context, quizID string) ([]Attempt, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT id, quiz_id, user_id, submitted_at, score, max_score
+		`SELECT id, quiz_id, user_id, submitted_at, score, max_score, passed
 		 FROM quiz_attempts WHERE quiz_id = ? ORDER BY submitted_at DESC, id DESC`), quizID)
 	if err != nil {
 		return nil, fmt.Errorf("quizzes: list attempts: %w", err)
@@ -367,7 +376,7 @@ func (r *repository) ListAttemptsByQuiz(ctx context.Context, quizID string) ([]A
 
 func (r *repository) ListAttemptsByQuizAndUser(ctx context.Context, quizID, userID string) ([]Attempt, error) {
 	rows, err := r.db.QueryContext(ctx, r.db.Rebind(
-		`SELECT id, quiz_id, user_id, submitted_at, score, max_score
+		`SELECT id, quiz_id, user_id, submitted_at, score, max_score, passed
 		 FROM quiz_attempts WHERE quiz_id = ? AND user_id = ? ORDER BY submitted_at DESC, id DESC`), quizID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("quizzes: list user attempts: %w", err)
@@ -380,9 +389,11 @@ func scanAttempts(rows *sql.Rows) ([]Attempt, error) {
 	out := make([]Attempt, 0)
 	for rows.Next() {
 		var a Attempt
-		if err := rows.Scan(&a.ID, &a.QuizID, &a.UserID, &a.SubmittedAt, &a.Score, &a.MaxScore); err != nil {
+		var passed int
+		if err := rows.Scan(&a.ID, &a.QuizID, &a.UserID, &a.SubmittedAt, &a.Score, &a.MaxScore, &passed); err != nil {
 			return nil, fmt.Errorf("quizzes: scan attempt: %w", err)
 		}
+		a.Passed = passed != 0
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {

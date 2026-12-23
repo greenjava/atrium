@@ -16,7 +16,10 @@ The first milestone implements the core platform:
 - Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - cohorts, course groups and bulk cohort enrolment for simplified registration;
 - course discussion forums and a calendar aggregating manual events with assignment/quiz deadlines;
-- question bank and multiple-choice quizzes with auto-graded attempts and results;
+- question bank with multiple-choice and short-answer questions, partial credit, pass scores, review modes and auto-graded attempts;
+- course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
+- SCORM package import, authenticated content serving and a lightweight SCORM 1.2/2004 runtime API with attempt tracking;
+- LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint and launch UI;
 - versioned backups of the database and stored files, owner backup download and
   safe CLI restore with automatic pre-restore snapshot;
 - persistent background jobs with schedules, retries, recovery and automatic backups;
@@ -286,6 +289,9 @@ internal/modules
   groups              organization cohorts and course groups
   forums              course discussion forums, threads and replies
   calendar            course events and assignment/quiz deadlines
+  reports             course reports and CSV exports
+  scorm               SCORM package import, serving and tracking
+  lti                 LTI 1.3 tool registrations and launches
   jobs                persistent background jobs and schedules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
@@ -361,10 +367,16 @@ risk; they do not replace code review for security and business logic.
   unload. Only the `events` and `storage` capabilities exist in API v1.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
-- QCM auto-grading is all-or-nothing (exact set of correct options), supports
-  text options only, and has no partial credit or image attachments yet.
-  Question bank, quiz editing and results are manageable via API/UI; question
-  editing in the UI is limited to create/delete while PUT update exists in API.
+- Quizzes support multiple-choice (with optional partial credit) and
+  short-answer questions, pass scores and review modes. Question editing in the
+  UI is limited to create/delete while PUT update exists in API; image
+  attachments and timed attempts are not implemented yet.
+- SCORM support covers package import, content serving and a lightweight
+  SCORM 1.2/2004 `API`/`API_1484_11` bridge posting completion/score state; it
+  does not implement sequencing/navigation or full RTE data models. LTI 1.3
+  supports resource-link launches signed by the platform JWKS, but Deep
+  Linking, Assignment and Grade Services (AGS), Names and Roles (NRPS) and
+  dynamic registration are not implemented yet.
 - Image resources support PNG, JPEG, GIF and WebP up to 5 MiB, stored locally
   or in S3-compatible storage. Derived variants are JPEG or PNG only; there is
   no CDN/public signed URL mode, crop/format conversion API or animated
@@ -382,10 +394,10 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: richer quizzes (more question types, partial credit, review modes,
-attachments), weighted gradebook categories, notifications, general file
-uploads, group-restricted activities/groupings, course completion, reporting,
-LTI 1.3, SAML and SCIM.
+Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing, question
+attachments, weighted gradebook categories, notifications, general file
+uploads, group-restricted activities/groupings, course completion, SAML and
+SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

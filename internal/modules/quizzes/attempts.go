@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
@@ -46,6 +47,7 @@ func (s *Service) SubmitAttempt(ctx context.Context, p auth.Principal, quizID st
 		return Attempt{}, &ValidationError{Fields: fields}
 	}
 	answers, score, maxScore := gradeAnswers(questions, deduped)
+	passed := quiz.PassScore > 0 && score >= quiz.PassScore
 
 	attempt := Attempt{
 		ID:          idgen.New(),
@@ -54,6 +56,7 @@ func (s *Service) SubmitAttempt(ctx context.Context, p auth.Principal, quizID st
 		SubmittedAt: s.now().UTC().Format(time.RFC3339Nano),
 		Score:       score,
 		MaxScore:    maxScore,
+		Passed:      passed,
 		Email:       p.Email,
 		DisplayName: p.DisplayName,
 		Answers:     answers,
@@ -68,6 +71,9 @@ func (s *Service) SubmitAttempt(ctx context.Context, p auth.Principal, quizID st
 			"course_id": quiz.CourseID, "quiz_id": quizID, "score": score, "max_score": maxScore,
 		},
 	})
+	if !s.reviewAllowed(quiz, ref.CanManage) {
+		attempt.Answers = nil
+	}
 	return attempt, nil
 }
 
@@ -98,14 +104,37 @@ func validateSubmittedAnswers(questions []QuizQuestion, answers map[string][]str
 			fields["answers"] = "contains a question that is not part of this quiz"
 			continue
 		}
-		clean, ok := cleanSelectedOptions(q, selected)
+		clean, ok := cleanSubmittedAnswers(q, selected)
 		if !ok {
-			fields["answers"] = "contains an option that does not belong to the question"
+			fields["answers"] = "contains an invalid answer for the question"
 			continue
 		}
 		deduped[questionID] = clean
 	}
 	return deduped, fields
+}
+
+func cleanSubmittedAnswers(q QuizQuestion, selected []string) ([]string, bool) {
+	if q.Type != QuestionTypeShortAnswer {
+		return cleanSelectedOptions(q, selected)
+	}
+	answer := ""
+	for _, raw := range selected {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if utf8.RuneCountInString(trimmed) > 500 {
+			return nil, false
+		}
+		if answer == "" {
+			answer = trimmed
+		}
+	}
+	if answer == "" {
+		return []string{}, true
+	}
+	return []string{answer}, true
 }
 
 func cleanSelectedOptions(q QuizQuestion, selected []string) ([]string, bool) {
@@ -135,29 +164,102 @@ func gradeAnswers(questions []QuizQuestion, selected map[string][]string) ([]Att
 		if chosen == nil {
 			chosen = []string{}
 		}
-		correct := make([]string, 0)
-		for _, opt := range q.Options {
-			if isCorrectOption(opt) {
-				correct = append(correct, opt.ID)
+		var answer AttemptAnswer
+		if q.Type == QuestionTypeShortAnswer {
+			accepted := make([]string, 0)
+			for _, opt := range q.Options {
+				if isCorrectOption(opt) {
+					accepted = append(accepted, opt.Text)
+				}
+			}
+			awarded := 0
+			if len(chosen) > 0 && shortAnswerMatches(chosen[0], accepted) {
+				awarded = q.Points
+			}
+			answer = AttemptAnswer{
+				QuestionID: q.ID, SelectedOptionIDs: chosen, CorrectOptionIDs: accepted,
+				Points: q.Points, AwardedPoints: awarded,
+			}
+		} else {
+			correct := make([]string, 0)
+			for _, opt := range q.Options {
+				if isCorrectOption(opt) {
+					correct = append(correct, opt.ID)
+				}
+			}
+			sort.Strings(chosen)
+			sort.Strings(correct)
+			answer = AttemptAnswer{
+				QuestionID: q.ID, SelectedOptionIDs: chosen, CorrectOptionIDs: correct,
+				Points: q.Points, AwardedPoints: gradeMultipleChoice(q, chosen, correct),
 			}
 		}
-		sort.Strings(chosen)
-		sort.Strings(correct)
-		awarded := 0
-		if len(chosen) > 0 && equalSlices(chosen, correct) {
-			awarded = q.Points
-		}
-		score += awarded
+		score += answer.AwardedPoints
 		maxScore += q.Points
-		answers = append(answers, AttemptAnswer{
-			QuestionID:        q.ID,
-			SelectedOptionIDs: chosen,
-			CorrectOptionIDs:  correct,
-			Points:            q.Points,
-			AwardedPoints:     awarded,
-		})
+		answers = append(answers, answer)
 	}
 	return answers, score, maxScore
+}
+
+func shortAnswerMatches(given string, accepted []string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(given))
+	for _, option := range accepted {
+		if strings.ToLower(strings.TrimSpace(option)) == normalized {
+			return true
+		}
+	}
+	return false
+}
+
+func gradeMultipleChoice(q QuizQuestion, chosen, correct []string) int {
+	if len(chosen) > 0 && equalSlices(chosen, correct) {
+		return q.Points
+	}
+	if !q.PartialCredit || !q.MultipleAnswers || len(correct) == 0 || len(chosen) == 0 {
+		return 0
+	}
+	correctSet := make(map[string]bool, len(correct))
+	for _, id := range correct {
+		correctSet[id] = true
+	}
+	right, wrong := 0, 0
+	for _, id := range chosen {
+		if correctSet[id] {
+			right++
+		} else {
+			wrong++
+		}
+	}
+	net := right - wrong
+	if net <= 0 {
+		return 0
+	}
+	awarded := q.Points * net / len(correct)
+	if awarded > q.Points {
+		awarded = q.Points
+	}
+	return awarded
+}
+
+func (s *Service) reviewAllowed(quiz Quiz, canManage bool) bool {
+	if canManage {
+		return true
+	}
+	switch quiz.ReviewMode {
+	case ReviewNever:
+		return false
+	case ReviewAfterClose:
+		if quiz.DueAt == "" {
+			return false
+		}
+		due, err := time.Parse(time.RFC3339, quiz.DueAt)
+		if err != nil {
+			return false
+		}
+		return !s.now().Before(due)
+	default:
+		return true
+	}
 }
 
 // ListAttempts lists attempts of a quiz: all for managers, own for students.
@@ -209,7 +311,9 @@ func (s *Service) GetAttempt(ctx context.Context, p auth.Principal, attemptID st
 	if err != nil {
 		return Attempt{}, err
 	}
-	attempt.Answers = answers
+	if s.reviewAllowed(quiz, ref.CanManage) {
+		attempt.Answers = answers
+	}
 	attempt = s.enrichAttempts(ctx, []Attempt{attempt})[0]
 	return attempt, nil
 }

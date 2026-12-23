@@ -59,7 +59,7 @@ func (s *Service) CreateQuiz(ctx context.Context, p auth.Principal, courseID str
 	if maxAttempts == 0 {
 		maxAttempts = 1
 	}
-	dueAt, fields := validateQuiz(title, description, maxAttempts, in.DueAt)
+	dueAt, reviewMode, fields := validateQuiz(title, description, maxAttempts, in.DueAt, in.ReviewMode, in.PassScore)
 	if len(fields) > 0 {
 		return Quiz{}, &ValidationError{Fields: fields}
 	}
@@ -71,6 +71,8 @@ func (s *Service) CreateQuiz(ctx context.Context, p auth.Principal, courseID str
 		Description: description,
 		DueAt:       dueAt,
 		MaxAttempts: maxAttempts,
+		ReviewMode:  reviewMode,
+		PassScore:   in.PassScore,
 		CanManage:   true,
 		CreatedBy:   p.UserID,
 		CreatedAt:   now,
@@ -143,12 +145,20 @@ func (s *Service) UpdateQuiz(ctx context.Context, p auth.Principal, quizID strin
 	if in.MaxAttempts != nil {
 		maxAttempts = *in.MaxAttempts
 	}
-	dueAt, fields := validateQuiz(title, description, maxAttempts, dueAtRaw)
+	reviewModeRaw := quiz.ReviewMode
+	if in.ReviewMode != nil {
+		reviewModeRaw = *in.ReviewMode
+	}
+	passScore := quiz.PassScore
+	if in.PassScore != nil {
+		passScore = *in.PassScore
+	}
+	dueAt, reviewMode, fields := validateQuiz(title, description, maxAttempts, dueAtRaw, reviewModeRaw, passScore)
 	if len(fields) > 0 {
 		return Quiz{}, &ValidationError{Fields: fields}
 	}
 	now := s.now().UTC().Format(time.RFC3339Nano)
-	if err := s.repo.UpdateQuiz(ctx, quizID, title, description, dueAt, maxAttempts, now); err != nil {
+	if err := s.repo.UpdateQuiz(ctx, quizID, title, description, dueAt, maxAttempts, reviewMode, passScore, now); err != nil {
 		return Quiz{}, err
 	}
 	_ = s.audit.Record(ctx, audit.Event{
@@ -250,7 +260,7 @@ func (s *Service) loadQuizQuestions(ctx context.Context, quizID string) ([]QuizQ
 	return questions, nil
 }
 
-func validateQuiz(title, description string, maxAttempts int, dueRaw string) (string, map[string]string) {
+func validateQuiz(title, description string, maxAttempts int, dueRaw, reviewRaw string, passScore int) (string, string, map[string]string) {
 	fields := map[string]string{}
 	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
 		fields["title"] = "must be between 1 and 200 characters"
@@ -265,7 +275,17 @@ func validateQuiz(title, description string, maxAttempts int, dueRaw string) (st
 	if err != nil {
 		fields["due_at"] = err.Error()
 	}
-	return dueAt, fields
+	reviewMode := strings.TrimSpace(reviewRaw)
+	if reviewMode == "" {
+		reviewMode = ReviewImmediate
+	}
+	if reviewMode != ReviewImmediate && reviewMode != ReviewAfterClose && reviewMode != ReviewNever {
+		fields["review_mode"] = "must be immediate, after_close or never"
+	}
+	if passScore < 0 || passScore > 1000 {
+		fields["pass_score"] = "must be between 0 and 1000"
+	}
+	return dueAt, reviewMode, fields
 }
 
 func normalizeDueAt(raw string) (string, error) {

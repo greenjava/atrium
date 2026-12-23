@@ -12,8 +12,11 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ForumsPage } from './pages/ForumsPage';
 import { GradebookPage } from './pages/GradebookPage';
 import { GroupsPage } from './pages/GroupsPage';
+import { LtiPage } from './pages/LtiPage';
 import { QuizzesPage } from './pages/QuizzesPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { ScormPage } from './pages/ScormPage';
 
 export default function App() {
   const { t } = useI18n();
@@ -79,6 +82,9 @@ export default function App() {
         <Route path="courses/:id/groups" element={<GroupsPage />} />
         <Route path="courses/:id/forums" element={<ForumsPage />} />
         <Route path="courses/:id/calendar" element={<CalendarPage />} />
+        <Route path="courses/:id/reports" element={<ReportsPage />} />
+        <Route path="courses/:id/scorm" element={<ScormPage />} />
+        <Route path="courses/:id/lti" element={<LtiPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route
           path="admin"

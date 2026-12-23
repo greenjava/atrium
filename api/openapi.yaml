@@ -1255,6 +1255,441 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/report:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get course learning report (course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Course report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseReport'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/report.csv:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Export course report as CSV (course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: CSV report
+          content:
+            text/csv:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/scorm:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: List SCORM packages (course reader)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Packages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [packages]
+                properties:
+                  packages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScormPackage'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Import a SCORM package (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                title:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Package imported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormPackage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a SCORM package
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Package
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormPackage'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a SCORM package (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}/launch:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Launch SCORM wrapper page with runtime API
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: HTML launch page
+          content:
+            text/html:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}/content/{path}:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Serve a file from a SCORM package
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Package file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}/attempt:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get own SCORM attempt
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormAttempt'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Update own SCORM attempt
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [incomplete, completed, passed, failed]
+                score:
+                  type: integer
+                max_score:
+                  type: integer
+      responses:
+        '200':
+          description: Updated attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScormAttempt'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /scorm/{packageId}/attempts:
+    parameters:
+      - name: packageId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: List SCORM attempts (course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempts]
+                properties:
+                  attempts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScormAttempt'
+        '403':
+          $ref: '#/components/responses/Error'
+  /lti/jwks:
+    get:
+      summary: Public LTI 1.3 platform JWKS
+      responses:
+        '200':
+          description: JSON Web Key Set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+  /admin/lti-tools:
+    get:
+      summary: List registered LTI tools (owner)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Tools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tools]
+                properties:
+                  tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LtiTool'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Register an LTI 1.3 tool (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LtiToolInput'
+      responses:
+        '201':
+          description: Tool registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LtiTool'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /admin/lti-tools/{toolId}:
+    parameters:
+      - name: toolId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete an LTI tool registration (owner)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /lti/tools:
+    get:
+      summary: List LTI tools available in the caller organization
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Tools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tools]
+                properties:
+                  tools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LtiTool'
+        '401':
+          $ref: '#/components/responses/Error'
+  /lti/tools/{toolId}/launch:
+    parameters:
+      - name: toolId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: course_id
+        in: query
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Initiate an LTI 1.3 launch from a course
+      security:
+        - cookieAuth: []
+      responses:
+        '302':
+          description: Redirect to the tool OIDC login initiation URL
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /lti/authorize:
+    get:
+      summary: LTI 1.3 OIDC authorization endpoint (GET)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: lti_message_hint
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: login_hint
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: HTML form posting id_token and state to the tool launch URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: LTI 1.3 OIDC authorization endpoint (POST form)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: HTML form posting id_token and state to the tool launch URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/enrolments:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -2956,7 +3391,7 @@ components:
           description: Present only for course managers
     Question:
       type: object
-      required: [id, course_id, prompt, points, multiple_answers, options, created_by, created_at, updated_at]
+      required: [id, course_id, prompt, points, type, partial_credit, multiple_answers, options, created_by, created_at, updated_at]
       properties:
         id:
           type: string
@@ -2966,6 +3401,11 @@ components:
           type: string
         points:
           type: integer
+        type:
+          type: string
+          enum: [multiple_choice, short_answer]
+        partial_credit:
+          type: boolean
         multiple_answers:
           type: boolean
         options:
@@ -2991,12 +3431,19 @@ components:
           minimum: 1
           maximum: 100
           default: 1
+        type:
+          type: string
+          enum: [multiple_choice, short_answer]
+          default: multiple_choice
+        partial_credit:
+          type: boolean
+          default: false
         multiple_answers:
           type: boolean
           default: false
         options:
           type: array
-          minItems: 2
+          minItems: 1
           maxItems: 20
           items:
             type: object
@@ -3010,8 +3457,8 @@ components:
                 type: boolean
     Quiz:
       type: object
-      required: [id, course_id, title, description, due_at, max_attempts, question_count, max_score,
-        can_manage, my_attempts_used, created_by, created_at, updated_at]
+      required: [id, course_id, title, description, due_at, max_attempts, review_mode, pass_score,
+        question_count, max_score, can_manage, my_attempts_used, created_by, created_at, updated_at]
       properties:
         id:
           type: string
@@ -3027,6 +3474,11 @@ components:
           type: integer
           minimum: 1
           maximum: 20
+        review_mode:
+          type: string
+          enum: [immediate, after_close, never]
+        pass_score:
+          type: integer
         question_count:
           type: integer
         max_score:
@@ -3043,7 +3495,7 @@ components:
           type: string
     QuizQuestion:
       type: object
-      required: [id, prompt, points, multiple_answers, position, options]
+      required: [id, prompt, points, type, partial_credit, multiple_answers, position, options]
       properties:
         id:
           type: string
@@ -3051,6 +3503,11 @@ components:
           type: string
         points:
           type: integer
+        type:
+          type: string
+          enum: [multiple_choice, short_answer]
+        partial_credit:
+          type: boolean
         multiple_answers:
           type: boolean
         position:
@@ -3087,6 +3544,15 @@ components:
           minimum: 1
           maximum: 20
           default: 1
+        review_mode:
+          type: string
+          enum: [immediate, after_close, never]
+          default: immediate
+        pass_score:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          default: 0
     UpdateQuizInput:
       type: object
       properties:
@@ -3103,6 +3569,13 @@ components:
           type: integer
           minimum: 1
           maximum: 20
+        review_mode:
+          type: string
+          enum: [immediate, after_close, never]
+        pass_score:
+          type: integer
+          minimum: 0
+          maximum: 1000
     AttemptAnswer:
       type: object
       required: [question_id, selected_option_ids, correct_option_ids, points, awarded_points]
@@ -3123,7 +3596,7 @@ components:
           type: integer
     Attempt:
       type: object
-      required: [id, quiz_id, user_id, submitted_at, score, max_score]
+      required: [id, quiz_id, user_id, submitted_at, score, max_score, passed]
       properties:
         id:
           type: string
@@ -3137,6 +3610,8 @@ components:
           type: integer
         max_score:
           type: integer
+        passed:
+          type: boolean
         email:
           type: string
         display_name:
@@ -3360,6 +3835,171 @@ components:
           type: string
         editable:
           type: boolean
+    CourseReport:
+      type: object
+      required: [generated_at, course_id, course_title, summary, items, students, assignments, quizzes]
+      properties:
+        generated_at:
+          type: string
+        course_id:
+          type: string
+        course_title:
+          type: string
+        summary:
+          type: object
+          properties:
+            student_count:
+              type: integer
+            assignment_count:
+              type: integer
+            quiz_count:
+              type: integer
+            average_percentage:
+              type: number
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              title:
+                type: string
+              max_score:
+                type: integer
+        students:
+          type: array
+          items:
+            type: object
+            properties:
+              user_id:
+                type: string
+              email:
+                type: string
+              display_name:
+                type: string
+              scores:
+                type: object
+                additionalProperties:
+                  type: integer
+              total_earned:
+                type: integer
+              total_max:
+                type: integer
+              percentage:
+                type: number
+        assignments:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              due_at:
+                type: string
+              max_score:
+                type: integer
+              submitted:
+                type: integer
+              graded:
+                type: integer
+              submission_rate:
+                type: number
+        quizzes:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              title:
+                type: string
+              due_at:
+                type: string
+              max_score:
+                type: integer
+              attempts:
+                type: integer
+              average_score:
+                type: number
+              passed:
+                type: integer
+    ScormPackage:
+      type: object
+      required: [id, course_id, title, version, launch_path, file_size, created_by, created_at, can_manage]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        version:
+          type: string
+        launch_path:
+          type: string
+        file_size:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+        can_manage:
+          type: boolean
+    ScormAttempt:
+      type: object
+      required: [package_id, user_id, status, score, max_score, updated_at]
+      properties:
+        package_id:
+          type: string
+        user_id:
+          type: string
+        status:
+          type: string
+        score:
+          type: integer
+        max_score:
+          type: integer
+        updated_at:
+          type: string
+    LtiTool:
+      type: object
+      required: [id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, created_by, created_at]
+      properties:
+        id:
+          type: string
+        org_id:
+          type: string
+        name:
+          type: string
+        client_id:
+          type: string
+        deployment_id:
+          type: string
+        initiate_login_url:
+          type: string
+        launch_url:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+    LtiToolInput:
+      type: object
+      required: [name, client_id, initiate_login_url, launch_url]
+      properties:
+        name:
+          type: string
+        client_id:
+          type: string
+        deployment_id:
+          type: string
+        initiate_login_url:
+          type: string
+        launch_url:
+          type: string
     JobSchedule:
       type: object
       required: [id, type, interval_seconds, enabled, next_run_at, last_run_at, created_at, updated_at]

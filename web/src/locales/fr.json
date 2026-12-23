@@ -164,7 +164,13 @@
     "create": "Enregistrer la question",
     "delete": "Supprimer la question",
     "deleteConfirm": "Supprimer cette question ?",
-    "empty": "Aucune question dans la banque pour le moment."
+    "empty": "Aucune question dans la banque pour le moment.",
+    "typeLabel": "Type de question",
+    "typeMultipleChoice": "Choix multiples",
+    "typeShortAnswer": "Réponse courte",
+    "shortAnswerLabel": "Réponse courte",
+    "acceptedAnswerLabel": "Réponse acceptée {index}",
+    "partialCreditLabel": "Crédit partiel"
   },
   "groups": {
     "open": "Groupes",
@@ -259,7 +265,15 @@
     "noQuestions": "Aucune question disponible dans la banque pour le moment.",
     "noAttemptsLeft": "Aucune tentative restante.",
     "correct": "Correcte",
-    "wrong": "Incorrecte"
+    "wrong": "Incorrecte",
+    "reviewModeLabel": "Mode de correction visible",
+    "reviewImmediate": "Immédiat",
+    "reviewAfterClose": "Après clôture",
+    "reviewNever": "Jamais",
+    "passScoreLabel": "Note de réussite (0 pour désactiver)",
+    "passed": "Réussi",
+    "notPassed": "Non réussi",
+    "answersHidden": "Le détail des réponses est masqué par le mode de correction de ce quiz."
   },
   "gradebook": {
     "open": "Carnet de notes",
@@ -343,7 +357,17 @@
     "jobNextRun": "Prochaine exécution",
     "jobLastRun": "Dernière exécution",
     "jobRuns": "Exécutions récentes",
-    "jobRunsEmpty": "Aucune exécution pour le moment."
+    "jobRunsEmpty": "Aucune exécution pour le moment.",
+    "ltiTools": "Outils LTI 1.3",
+    "ltiHint": "Enregistrez des outils LTI 1.3 externes. Les outils valident les lancements avec la clé publique disponible sur /api/v1/lti/jwks.",
+    "ltiEmpty": "Aucun outil LTI enregistré.",
+    "ltiName": "Nom de l’outil",
+    "ltiClientId": "Client ID",
+    "ltiDeploymentId": "Deployment ID (optionnel)",
+    "ltiInitiateUrl": "URL de connexion (initiate login)",
+    "ltiLaunchUrl": "URL de lancement",
+    "ltiCreate": "Enregistrer l’outil",
+    "ltiDeleteConfirm": "Supprimer cet outil LTI ?"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -390,6 +414,52 @@
     "internal_error": "Erreur interne du serveur.",
     "network_error": "Impossible de joindre le serveur.",
     "payload_too_large": "La requête est trop volumineuse.",
-    "invalid_json": "Requête invalide."
+    "invalid_json": "Requête invalide.",
+    "scorm_package_not_found": "Paquet SCORM introuvable.",
+    "scorm_content_not_found": "Contenu SCORM introuvable.",
+    "scorm_invalid_package": "Paquet SCORM invalide.",
+    "lti_tool_not_found": "Outil LTI introuvable."
+  },
+  "reports": {
+    "open": "Rapports",
+    "title": "Rapport du cours",
+    "exportCsv": "Exporter en CSV",
+    "students": "Étudiants",
+    "assignments": "Devoirs",
+    "quizzes": "Quiz",
+    "average": "Moyenne",
+    "studentGrades": "Notes des étudiants",
+    "noStudents": "Aucun étudiant inscrit.",
+    "total": "Total",
+    "percentage": "Pourcentage",
+    "titleLabel": "Titre",
+    "submitted": "Remises",
+    "graded": "Notées",
+    "rate": "Taux de remise",
+    "empty": "Aucune donnée pour le moment.",
+    "attempts": "Tentatives",
+    "averageScore": "Score moyen",
+    "passed": "Réussis"
+  },
+  "scorm": {
+    "open": "Ouvrir le paquet",
+    "title": "Paquets SCORM",
+    "upload": "Importer un paquet SCORM",
+    "titleLabel": "Titre (optionnel)",
+    "fileLabel": "Paquet zip SCORM",
+    "hint": "Archive zip contenant imsmanifest.xml et le contenu du cours, 20 Mio maximum.",
+    "uploadSubmit": "Importer le paquet",
+    "empty": "Aucun paquet SCORM pour le moment.",
+    "status": "Statut",
+    "score": "Score : {score}/{max}",
+    "markCompleted": "Marquer comme terminé",
+    "deleteConfirm": "Supprimer ce paquet SCORM ?"
+  },
+  "lti": {
+    "open": "Outils LTI",
+    "title": "Outils LTI 1.3",
+    "empty": "Aucun outil LTI enregistré pour le moment.",
+    "clientId": "Client ID",
+    "launch": "Lancer"
   }
 }

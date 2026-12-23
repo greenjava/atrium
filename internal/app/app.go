@@ -20,9 +20,12 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/groups"
 	"github.com/jwaechter/atrium/internal/modules/identity"
 	"github.com/jwaechter/atrium/internal/modules/jobs"
+	"github.com/jwaechter/atrium/internal/modules/lti"
 	"github.com/jwaechter/atrium/internal/modules/orgs"
 	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
 	"github.com/jwaechter/atrium/internal/modules/quizzes"
+	"github.com/jwaechter/atrium/internal/modules/reports"
+	"github.com/jwaechter/atrium/internal/modules/scorm"
 	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/backup"
@@ -50,6 +53,7 @@ type App struct {
 	orgsSvc        *orgs.Service
 	coursesSvc     *courses.Service
 	assignmentsSvc *assignments.Service
+	scormSvc       *scorm.Service
 	auditSvc       *audit.Service
 	pluginRuntime  *plugin.Runtime
 	fileStore      backup.Store
@@ -103,6 +107,9 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		calendar.Manifest(),
 		jobs.Manifest(),
 		backupmod.Manifest(),
+		reports.Manifest(),
+		scorm.Manifest(),
+		lti.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -128,6 +135,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, forums.Migrations()...)
 	migrations = append(migrations, calendar.Migrations()...)
 	migrations = append(migrations, jobs.Migrations()...)
+	migrations = append(migrations, scorm.Migrations()...)
+	migrations = append(migrations, lti.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -204,6 +213,12 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	calendarSvc := calendar.NewService(db, coursesSvc,
 		assignmentDeadlineSource{assignmentsSvc}, quizDeadlineSource{quizzesSvc}, recorder,
 	)
+	scormSvc := scorm.NewService(db, coursesSvc, fileStore, recorder)
+	coursesSvc.SetBeforeDelete(scormSvc.CleanupCourseFiles)
+	reportsSvc := reports.NewService(coursesSvc, courseReportSource{
+		courses: coursesSvc, gradebook: gradebookSvc, assignments: assignmentsSvc, quizzes: quizzesSvc,
+	}, recorder)
+	ltiSvc := lti.NewService(db, coursesSvc, recorder, cfg.PublicURL)
 
 	a := &App{
 		DB:             db,
@@ -214,6 +229,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		orgsSvc:        orgsSvc,
 		coursesSvc:     coursesSvc,
 		assignmentsSvc: assignmentsSvc,
+		scormSvc:       scormSvc,
 		auditSvc:       auditSvc,
 		pluginRuntime:  pluginRuntime,
 		fileStore:      fileStore,
@@ -243,6 +259,9 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	calendarHandler := calendar.NewHandler(calendarSvc)
 	jobsHandler := jobs.NewHandler(jobsSvc)
 	backupHandler := backupmod.NewHandler(a)
+	reportsHandler := reports.NewHandler(reportsSvc)
+	scormHandler := scorm.NewHandler(scormSvc)
+	ltiHandler := lti.NewHandler(ltiSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -270,6 +289,9 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	calendarHandler.RegisterRoutes(mux, a.requireAuth)
 	jobsHandler.RegisterRoutes(mux, a.requireAuth)
 	backupHandler.RegisterRoutes(mux, a.requireAuth)
+	reportsHandler.RegisterRoutes(mux, a.requireAuth)
+	scormHandler.RegisterRoutes(mux, a.requireAuth)
+	ltiHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

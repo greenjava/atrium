@@ -1,6 +1,7 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -336,7 +338,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -2099,6 +2101,241 @@ func TestPruneBackups(t *testing.T) {
 	if err := pruneBackups(dir, 0); err == nil {
 		t.Fatal("expected invalid retention error")
 	}
+}
+
+func TestReportingSCORMAndLTIFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Physics"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Lab", "max_score": 20,
+	})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	expectStatus(t, bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "done"}), http.StatusOK)
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 15, "feedback": "Good",
+	}), http.StatusOK)
+
+	question := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "Unit of force?", "points": 10, "type": "multiple_choice",
+		"options": []map[string]any{
+			{"text": "Newton", "is_correct": true},
+			{"text": "Watt", "is_correct": false},
+		},
+	})
+	expectStatus(t, question, http.StatusCreated)
+	questionID, _ := question.data["id"].(string)
+	options, _ := question.data["options"].([]any)
+	correctID := ""
+	for _, raw := range options {
+		option := raw.(map[string]any)
+		if option["is_correct"] == true {
+			correctID, _ = option["id"].(string)
+		}
+	}
+	quiz := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{
+		"title": "Forces", "max_attempts": 2, "pass_score": 5, "review_mode": "immediate",
+	})
+	expectStatus(t, quiz, http.StatusCreated)
+	quizID, _ := quiz.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{
+		"question_ids": []string{questionID},
+	}), http.StatusOK)
+	attempt := bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{questionID: []string{correctID}},
+	})
+	expectStatus(t, attempt, http.StatusCreated)
+	if attempt.data["passed"] != true || attempt.data["score"] != float64(10) {
+		t.Fatalf("unexpected advanced quiz attempt: %s", attempt.raw)
+	}
+	if answers, _ := attempt.data["answers"].([]any); len(answers) != 1 {
+		t.Fatalf("immediate review should expose answers: %s", attempt.raw)
+	}
+
+	// Reports.
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/report"), http.StatusForbidden)
+	report := alice.get("/api/v1/courses/" + courseID + "/report")
+	expectStatus(t, report, http.StatusOK)
+	summary, _ := report.data["summary"].(map[string]any)
+	if summary["student_count"] != float64(1) || summary["assignment_count"] != float64(1) ||
+		summary["quiz_count"] != float64(1) {
+		t.Fatalf("unexpected report summary: %s", report.raw)
+	}
+	students, _ := report.data["students"].([]any)
+	if len(students) != 1 {
+		t.Fatalf("expected one student row: %s", report.raw)
+	}
+	student := students[0].(map[string]any)
+	if student["total_earned"] != float64(25) || student["total_max"] != float64(30) ||
+		student["percentage"] != float64(83.33) {
+		t.Fatalf("unexpected student report row: %s", report.raw)
+	}
+	csvResp := alice.get("/api/v1/courses/" + courseID + "/report.csv")
+	expectStatus(t, csvResp, http.StatusOK)
+	if !strings.Contains(string(csvResp.raw), "bob@example.com") ||
+		!strings.Contains(string(csvResp.raw), "25,30,83.33") {
+		t.Fatalf("unexpected CSV export: %s", csvResp.raw)
+	}
+
+	// SCORM package import, launch, content and tracking.
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	for name, content := range map[string]string{
+		"imsmanifest.xml": `<?xml version="1.0"?><manifest identifier="m" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2">
+<metadata><schemaversion>1.2</schemaversion></metadata>
+<organizations default="o1"><organization identifier="o1"><title>SCORM Demo</title>
+<item identifier="i1" identifierref="r1"><title>Lesson</title></item></organization></organizations>
+<resources><resource identifier="r1" type="webcontent" href="index.html"/></resources></manifest>`,
+		"index.html": "<html><body>Hello SCORM</body></html>",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, content)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var uploadBuf bytes.Buffer
+	form := multipart.NewWriter(&uploadBuf)
+	part, err := form.CreateFormFile("file", "demo.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(zipBuf.Bytes())
+	_ = form.WriteField("title", "")
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	uploadReq, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/courses/"+courseID+"/scorm", &uploadBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadReq.Header.Set("Content-Type", form.FormDataContentType())
+	uploadReq.Header.Set("X-CSRF-Token", alice.csrf)
+	uploadResp, err := alice.client.Do(uploadReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadRaw, _ := io.ReadAll(uploadResp.Body)
+	_ = uploadResp.Body.Close()
+	if uploadResp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload scorm: %d %s", uploadResp.StatusCode, uploadRaw)
+	}
+	var pkg struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(uploadRaw, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Title != "SCORM Demo" {
+		t.Fatalf("unexpected SCORM package: %s", uploadRaw)
+	}
+	launch := bob.get("/api/v1/scorm/" + pkg.ID + "/launch")
+	expectStatus(t, launch, http.StatusOK)
+	if !strings.Contains(string(launch.raw), "/api/v1/scorm/runtime.js") ||
+		!strings.Contains(string(launch.raw), "<iframe") {
+		t.Fatalf("unexpected launch HTML: %s", launch.raw)
+	}
+	content := bob.get("/api/v1/scorm/" + pkg.ID + "/content/index.html")
+	expectStatus(t, content, http.StatusOK)
+	if !strings.Contains(string(content.raw), "Hello SCORM") {
+		t.Fatalf("unexpected SCORM content: %s", content.raw)
+	}
+	scormAttempt := bob.post("/api/v1/scorm/"+pkg.ID+"/attempt", map[string]any{
+		"status": "passed", "score": 9, "max_score": 10,
+	})
+	expectStatus(t, scormAttempt, http.StatusOK)
+	gotAttempt := bob.get("/api/v1/scorm/" + pkg.ID + "/attempt")
+	expectStatus(t, gotAttempt, http.StatusOK)
+	if gotAttempt.data["status"] != "passed" {
+		t.Fatalf("unexpected SCORM attempt: %s", gotAttempt.raw)
+	}
+	expectStatus(t, bob.delete("/api/v1/scorm/"+pkg.ID), http.StatusForbidden)
+	expectStatus(t, alice.delete("/api/v1/scorm/"+pkg.ID), http.StatusNoContent)
+
+	// LTI 1.3 registration, launch initiation and signed authorization.
+	jwks := newTestClient(t, server.URL).get("/api/v1/lti/jwks")
+	expectStatus(t, jwks, http.StatusOK)
+	if keys, _ := jwks.data["keys"].([]any); len(keys) != 1 {
+		t.Fatalf("unexpected JWKS: %s", jwks.raw)
+	}
+	tool := alice.post("/api/v1/admin/lti-tools", map[string]any{
+		"name": "External Lab", "client_id": "lab-client", "deployment_id": "lab-deploy",
+		"initiate_login_url": "https://tool.example.com/lti/login",
+		"launch_url":         "https://tool.example.com/lti/launch",
+	})
+	expectStatus(t, tool, http.StatusCreated)
+	toolID, _ := tool.data["id"].(string)
+	expectStatus(t, bob.post("/api/v1/admin/lti-tools", map[string]any{"name": "No"}), http.StatusForbidden)
+	expectStatus(t, bob.delete("/api/v1/admin/lti-tools/"+toolID), http.StatusForbidden)
+	tools := bob.get("/api/v1/lti/tools")
+	expectStatus(t, tools, http.StatusOK)
+	if list, _ := tools.data["tools"].([]any); len(list) != 1 {
+		t.Fatalf("unexpected LTI tools: %s", tools.raw)
+	}
+	noRedirect := *alice.client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	launchReq, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/lti/tools/"+toolID+"/launch?course_id="+courseID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchResp, err := noRedirect.Do(launchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = launchResp.Body.Close()
+	if launchResp.StatusCode != http.StatusFound {
+		t.Fatalf("lti launch status = %d", launchResp.StatusCode)
+	}
+	location, err := url.Parse(launchResp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Host != "tool.example.com" || location.Query().Get("client_id") != "lab-client" ||
+		location.Query().Get("lti_message_hint") != courseID || location.Query().Get("login_hint") == "" {
+		t.Fatalf("unexpected LTI initiation URL: %s", location.String())
+	}
+	authorizeParams := url.Values{}
+	authorizeParams.Set("client_id", "lab-client")
+	authorizeParams.Set("redirect_uri", "https://tool.example.com/lti/launch")
+	authorizeParams.Set("state", "state-123")
+	authorizeParams.Set("nonce", "nonce-123")
+	authorizeParams.Set("lti_message_hint", courseID)
+	authorizeParams.Set("login_hint", location.Query().Get("login_hint"))
+	authorizeParams.Set("response_mode", "form_post")
+	authorizeParams.Set("response_type", "id_token")
+	authorizeResp := alice.get("/api/v1/lti/authorize?" + authorizeParams.Encode())
+	expectStatus(t, authorizeResp, http.StatusOK)
+	if !strings.Contains(string(authorizeResp.raw), `name="id_token"`) ||
+		!strings.Contains(string(authorizeResp.raw), `action="https://tool.example.com/lti/launch"`) ||
+		!strings.Contains(string(authorizeResp.raw), `name="state" value="state-123"`) {
+		t.Fatalf("unexpected authorize HTML: %s", authorizeResp.raw)
+	}
+	expectStatus(t, alice.delete("/api/v1/admin/lti-tools/"+toolID), http.StatusNoContent)
 }
 
 func ptr(s string) *string { return &s }

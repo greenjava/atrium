@@ -164,7 +164,13 @@
     "create": "Save question",
     "delete": "Delete question",
     "deleteConfirm": "Delete this question?",
-    "empty": "No questions in the bank yet."
+    "empty": "No questions in the bank yet.",
+    "typeLabel": "Question type",
+    "typeMultipleChoice": "Multiple choice",
+    "typeShortAnswer": "Short answer",
+    "shortAnswerLabel": "Short answer",
+    "acceptedAnswerLabel": "Accepted answer {index}",
+    "partialCreditLabel": "Partial credit"
   },
   "groups": {
     "open": "Groups",
@@ -259,7 +265,15 @@
     "noQuestions": "No questions available in the question bank yet.",
     "noAttemptsLeft": "No attempts remaining.",
     "correct": "Correct",
-    "wrong": "Incorrect"
+    "wrong": "Incorrect",
+    "reviewModeLabel": "Review mode",
+    "reviewImmediate": "Immediate",
+    "reviewAfterClose": "After close",
+    "reviewNever": "Never",
+    "passScoreLabel": "Pass score (0 to disable)",
+    "passed": "Passed",
+    "notPassed": "Not passed",
+    "answersHidden": "Detailed answers are hidden by the review mode of this quiz."
   },
   "gradebook": {
     "open": "Gradebook",
@@ -343,7 +357,17 @@
     "jobNextRun": "Next run",
     "jobLastRun": "Last run",
     "jobRuns": "Recent runs",
-    "jobRunsEmpty": "No job runs yet."
+    "jobRunsEmpty": "No job runs yet.",
+    "ltiTools": "LTI 1.3 tools",
+    "ltiHint": "Register external LTI 1.3 tools. Tools validate launches with the public key at /api/v1/lti/jwks.",
+    "ltiEmpty": "No LTI tools registered.",
+    "ltiName": "Tool name",
+    "ltiClientId": "Client ID",
+    "ltiDeploymentId": "Deployment ID (optional)",
+    "ltiInitiateUrl": "Initiate login URL",
+    "ltiLaunchUrl": "Launch URL",
+    "ltiCreate": "Register tool",
+    "ltiDeleteConfirm": "Delete this LTI tool registration?"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -390,6 +414,52 @@
     "internal_error": "Internal server error.",
     "network_error": "Cannot reach the server.",
     "payload_too_large": "The request is too large.",
-    "invalid_json": "Invalid request."
+    "invalid_json": "Invalid request.",
+    "scorm_package_not_found": "SCORM package not found.",
+    "scorm_content_not_found": "SCORM content not found.",
+    "scorm_invalid_package": "Invalid SCORM package.",
+    "lti_tool_not_found": "LTI tool not found."
+  },
+  "reports": {
+    "open": "Reports",
+    "title": "Course report",
+    "exportCsv": "Export CSV",
+    "students": "Students",
+    "assignments": "Assignments",
+    "quizzes": "Quizzes",
+    "average": "Average",
+    "studentGrades": "Student grades",
+    "noStudents": "No enrolled students.",
+    "total": "Total",
+    "percentage": "Percentage",
+    "titleLabel": "Title",
+    "submitted": "Submitted",
+    "graded": "Graded",
+    "rate": "Submission rate",
+    "empty": "No data yet.",
+    "attempts": "Attempts",
+    "averageScore": "Average score",
+    "passed": "Passed"
+  },
+  "scorm": {
+    "open": "Open package",
+    "title": "SCORM packages",
+    "upload": "Import a SCORM package",
+    "titleLabel": "Title (optional)",
+    "fileLabel": "SCORM zip package",
+    "hint": "Zip archive containing imsmanifest.xml and course content, up to 20 MiB.",
+    "uploadSubmit": "Import package",
+    "empty": "No SCORM packages yet.",
+    "status": "Status",
+    "score": "Score: {score}/{max}",
+    "markCompleted": "Mark completed",
+    "deleteConfirm": "Delete this SCORM package?"
+  },
+  "lti": {
+    "open": "LTI tools",
+    "title": "LTI 1.3 tools",
+    "empty": "No LTI tools are registered yet.",
+    "clientId": "Client ID",
+    "launch": "Launch"
   }
 }

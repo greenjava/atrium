@@ -45,7 +45,7 @@ func (s *Service) CreateQuestion(ctx context.Context, p auth.Principal, courseID
 	if !ref.CanManage {
 		return Question{}, ErrForbidden
 	}
-	prompt, points, options, fields := validateQuestion(in)
+	prompt, points, qType, partialCredit, options, fields := validateQuestion(in)
 	if len(fields) > 0 {
 		return Question{}, &ValidationError{Fields: fields}
 	}
@@ -55,7 +55,9 @@ func (s *Service) CreateQuestion(ctx context.Context, p auth.Principal, courseID
 		CourseID:        courseID,
 		Prompt:          prompt,
 		Points:          points,
-		MultipleAnswers: in.MultipleAnswers,
+		Type:            qType,
+		MultipleAnswers: qType != QuestionTypeShortAnswer && in.MultipleAnswers,
+		PartialCredit:   partialCredit,
 		Options:         options,
 		CreatedBy:       p.UserID,
 		CreatedAt:       now,
@@ -85,14 +87,16 @@ func (s *Service) UpdateQuestion(ctx context.Context, p auth.Principal, question
 	if !ref.CanManage {
 		return Question{}, ErrForbidden
 	}
-	prompt, points, options, fields := validateQuestion(in)
+	prompt, points, qType, partialCredit, options, fields := validateQuestion(in)
 	if len(fields) > 0 {
 		return Question{}, &ValidationError{Fields: fields}
 	}
 	now := s.now().UTC().Format(time.RFC3339Nano)
 	q.Prompt = prompt
 	q.Points = points
-	q.MultipleAnswers = in.MultipleAnswers
+	q.Type = qType
+	q.MultipleAnswers = qType != QuestionTypeShortAnswer && in.MultipleAnswers
+	q.PartialCredit = partialCredit
 	q.Options = options
 	q.UpdatedAt = now
 	for i := range q.Options {
@@ -155,7 +159,7 @@ func (s *Service) questionAccess(ctx context.Context, p auth.Principal, question
 	return q, ref, nil
 }
 
-func validateQuestion(in QuestionInput) (string, int, []QuestionOption, map[string]string) {
+func validateQuestion(in QuestionInput) (string, int, string, bool, []QuestionOption, map[string]string) {
 	fields := map[string]string{}
 	prompt := strings.TrimSpace(in.Prompt)
 	if n := utf8.RuneCountInString(prompt); n < 1 || n > 1000 {
@@ -168,42 +172,79 @@ func validateQuestion(in QuestionInput) (string, int, []QuestionOption, map[stri
 	if points < 1 || points > 100 {
 		fields["points"] = "must be between 1 and 100"
 	}
-	if len(in.Options) < 2 || len(in.Options) > 20 {
-		fields["options"] = "must contain between 2 and 20 options"
+	qType := strings.TrimSpace(in.Type)
+	if qType == "" {
+		qType = QuestionTypeMultipleChoice
 	}
-	options := make([]QuestionOption, 0, len(in.Options))
-	correct := 0
+	if qType == QuestionTypeShortAnswer {
+		options, optionErr := validateShortAnswerOptions(in.Options)
+		if optionErr != "" {
+			fields["options"] = optionErr
+		}
+		return prompt, points, qType, false, options, fields
+	}
+	if qType != QuestionTypeMultipleChoice {
+		fields["type"] = "must be multiple_choice or short_answer"
+		return prompt, points, qType, false, nil, fields
+	}
+	options, optionErr := validateChoiceOptions(in.Options, in.MultipleAnswers)
+	if optionErr != "" {
+		fields["options"] = optionErr
+	}
+	return prompt, points, qType, in.PartialCredit && in.MultipleAnswers, options, fields
+}
+
+func validateShortAnswerOptions(rawOptions []QuestionOptionInput) ([]QuestionOption, string) {
+	if len(rawOptions) < 1 || len(rawOptions) > 20 {
+		return nil, "must contain between 1 and 20 accepted answers"
+	}
+	options := make([]QuestionOption, 0, len(rawOptions))
 	seenTexts := map[string]bool{}
-	for _, raw := range in.Options {
+	for _, raw := range rawOptions {
 		text := strings.TrimSpace(raw.Text)
 		if n := utf8.RuneCountInString(text); n < 1 || n > 500 {
-			fields["options"] = "each option must be between 1 and 500 characters"
-			continue
+			return nil, "each accepted answer must be between 1 and 500 characters"
 		}
 		key := strings.ToLower(text)
 		if seenTexts[key] {
-			fields["options"] = "option texts must be unique"
-			continue
+			return nil, "accepted answers must be unique"
+		}
+		seenTexts[key] = true
+		options = append(options, QuestionOption{Text: text, IsCorrect: boolPtr(true)})
+	}
+	return options, ""
+}
+
+func validateChoiceOptions(rawOptions []QuestionOptionInput, multipleAnswers bool) ([]QuestionOption, string) {
+	if len(rawOptions) < 2 || len(rawOptions) > 20 {
+		return nil, "must contain between 2 and 20 options"
+	}
+	options := make([]QuestionOption, 0, len(rawOptions))
+	seenTexts := map[string]bool{}
+	correct := 0
+	for _, raw := range rawOptions {
+		text := strings.TrimSpace(raw.Text)
+		if n := utf8.RuneCountInString(text); n < 1 || n > 500 {
+			return nil, "each option must be between 1 and 500 characters"
+		}
+		key := strings.ToLower(text)
+		if seenTexts[key] {
+			return nil, "option texts must be unique"
 		}
 		seenTexts[key] = true
 		if raw.IsCorrect {
 			correct++
 		}
-		options = append(options, QuestionOption{
-			Text:      text,
-			IsCorrect: boolPtr(raw.IsCorrect),
-		})
+		options = append(options, QuestionOption{Text: text, IsCorrect: boolPtr(raw.IsCorrect)})
 	}
-	if _, ok := fields["options"]; !ok {
-		if in.MultipleAnswers {
-			if correct < 1 {
-				fields["options"] = "at least one option must be correct"
-			}
-		} else {
-			if correct != 1 {
-				fields["options"] = "exactly one option must be correct"
-			}
+	if multipleAnswers {
+		if correct < 1 {
+			return nil, "at least one option must be correct"
 		}
+		return options, ""
 	}
-	return prompt, points, options, fields
+	if correct != 1 {
+		return nil, "exactly one option must be correct"
+	}
+	return options, ""
 }

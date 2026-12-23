@@ -172,7 +172,9 @@ export interface Question {
   course_id: string;
   prompt: string;
   points: number;
+  type: 'multiple_choice' | 'short_answer';
   multiple_answers: boolean;
+  partial_credit: boolean;
   options: QuestionOption[];
   created_by: string;
   created_at: string;
@@ -187,7 +189,9 @@ export interface QuestionOptionInput {
 export interface QuestionInput {
   prompt: string;
   points: number;
+  type: 'multiple_choice' | 'short_answer';
   multiple_answers: boolean;
+  partial_credit: boolean;
   options: QuestionOptionInput[];
 }
 
@@ -198,6 +202,8 @@ export interface Quiz {
   description: string;
   due_at: string;
   max_attempts: number;
+  review_mode: 'immediate' | 'after_close' | 'never';
+  pass_score: number;
   question_count: number;
   max_score: number;
   can_manage: boolean;
@@ -211,7 +217,9 @@ export interface QuizQuestion {
   id: string;
   prompt: string;
   points: number;
+  type: 'multiple_choice' | 'short_answer';
   multiple_answers: boolean;
+  partial_credit: boolean;
   position: number;
   options: QuestionOption[];
 }
@@ -235,6 +243,7 @@ export interface Attempt {
   submitted_at: string;
   score: number;
   max_score: number;
+  passed: boolean;
   email?: string;
   display_name?: string;
   answers?: AttemptAnswer[];
@@ -431,6 +440,93 @@ export interface CalendarEvent {
   starts_at: string;
   ends_at: string;
   editable: boolean;
+}
+
+export interface ReportStudent {
+  user_id: string;
+  email: string;
+  display_name: string;
+  scores: Record<string, number>;
+  total_earned: number;
+  total_max: number;
+  percentage: number;
+}
+
+export interface ReportAssignment {
+  id: string;
+  title: string;
+  due_at: string;
+  max_score: number;
+  submitted: number;
+  graded: number;
+  submission_rate: number;
+}
+
+export interface ReportQuiz {
+  id: string;
+  title: string;
+  due_at: string;
+  max_score: number;
+  attempts: number;
+  average_score: number;
+  passed: number;
+}
+
+export interface CourseReport {
+  generated_at: string;
+  course_id: string;
+  course_title: string;
+  summary: {
+    student_count: number;
+    assignment_count: number;
+    quiz_count: number;
+    average_percentage: number;
+  };
+  items: { key: string; title: string; max_score: number }[];
+  students: ReportStudent[];
+  assignments: ReportAssignment[];
+  quizzes: ReportQuiz[];
+}
+
+export interface ScormPackage {
+  id: string;
+  course_id: string;
+  title: string;
+  version: string;
+  launch_path: string;
+  file_size: number;
+  created_by: string;
+  created_at: string;
+  can_manage: boolean;
+}
+
+export interface ScormAttempt {
+  package_id: string;
+  user_id: string;
+  status: string;
+  score: number;
+  max_score: number;
+  updated_at: string;
+}
+
+export interface LtiTool {
+  id: string;
+  org_id: string;
+  name: string;
+  client_id: string;
+  deployment_id: string;
+  initiate_login_url: string;
+  launch_url: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface LtiToolInput {
+  name: string;
+  client_id: string;
+  deployment_id: string;
+  initiate_login_url: string;
+  launch_url: string;
 }
 
 export class ApiError extends Error {
@@ -669,12 +765,26 @@ export const api = {
   listQuizzes: (courseId: string) => request<{ quizzes: Quiz[] }>(`/courses/${courseId}/quizzes`),
   createQuiz: (
     courseId: string,
-    input: { title: string; description: string; due_at: string; max_attempts: number },
+    input: {
+      title: string;
+      description: string;
+      due_at: string;
+      max_attempts: number;
+      review_mode?: 'immediate' | 'after_close' | 'never';
+      pass_score?: number;
+    },
   ) => request<Quiz>(`/courses/${courseId}/quizzes`, { method: 'POST', body: input }),
   getQuiz: (id: string) => request<QuizDetail>(`/quizzes/${id}`),
   updateQuiz: (
     id: string,
-    input: { title?: string; description?: string; due_at?: string; max_attempts?: number },
+    input: {
+      title?: string;
+      description?: string;
+      due_at?: string;
+      max_attempts?: number;
+      review_mode?: 'immediate' | 'after_close' | 'never';
+      pass_score?: number;
+    },
   ) => request<Quiz>(`/quizzes/${id}`, { method: 'PATCH', body: input }),
   deleteQuiz: (id: string) => request<void>(`/quizzes/${id}`, { method: 'DELETE' }),
   setQuizQuestions: (id: string, questionIds: string[]) =>
@@ -752,6 +862,65 @@ export const api = {
   listAuditEvents: (limit: number, offset: number) =>
     request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
   listAdminJobs: () => request<JobsResponse>('/admin/jobs?limit=50'),
+  getCourseReport: (courseId: string) => request<CourseReport>(`/courses/${courseId}/report`),
+  courseReportCsvUrl: (courseId: string) => `/api/v1/courses/${courseId}/report.csv`,
+  listScorm: (courseId: string) =>
+    request<{ packages: ScormPackage[] }>(`/courses/${courseId}/scorm`),
+  uploadScorm: async (courseId: string, title: string, file: File): Promise<ScormPackage> => {
+    const formData = new FormData();
+    formData.append('title', title);
+    formData.append('file', file);
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/courses/${courseId}/scorm`, {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: formData,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Cannot reach the server');
+    }
+    const text = await response.text();
+    let payload: unknown;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!response.ok) {
+      const envelope = payload as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined;
+      const err = envelope?.error;
+      if (response.status === 401 && unauthorizedHandler) unauthorizedHandler();
+      throw new ApiError(
+        response.status,
+        err?.code ?? 'http_error',
+        err?.message ?? response.statusText,
+        err?.fields,
+      );
+    }
+    return payload as ScormPackage;
+  },
+  deleteScorm: (id: string) => request<void>(`/scorm/${id}`, { method: 'DELETE' }),
+  scormLaunchUrl: (id: string) => `/api/v1/scorm/${id}/launch`,
+  getScormAttempt: (id: string) => request<ScormAttempt>(`/scorm/${id}/attempt`),
+  saveScormAttempt: (id: string, input: { status: string; score: number; max_score: number }) =>
+    request<ScormAttempt>(`/scorm/${id}/attempt`, { method: 'POST', body: input }),
+  listLtiTools: () => request<{ tools: LtiTool[] }>('/admin/lti-tools'),
+  createLtiTool: (input: LtiToolInput) =>
+    request<LtiTool>('/admin/lti-tools', { method: 'POST', body: input }),
+  deleteLtiTool: (id: string) => request<void>(`/admin/lti-tools/${id}`, { method: 'DELETE' }),
+  listAvailableLtiTools: () => request<{ tools: LtiTool[] }>('/lti/tools'),
+  ltiLaunchUrl: (toolId: string, courseId: string) =>
+    `/api/v1/lti/tools/${toolId}/launch?course_id=${encodeURIComponent(courseId)}`,
   adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
   health: async (): Promise<{ status: string; version: string }> => {

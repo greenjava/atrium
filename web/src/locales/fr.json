@@ -1,0 +1,94 @@
+{
+  "app": {
+    "name": "Atrium",
+    "tagline": "Un espace d'apprentissage léger"
+  },
+  "nav": {
+    "courses": "Cours",
+    "logout": "Se déconnecter",
+    "language": "Langue"
+  },
+  "common": {
+    "loading": "Chargement…",
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "delete": "Supprimer",
+    "error": "Une erreur est survenue"
+  },
+  "roles": {
+    "owner": "Propriétaire",
+    "teacher": "Enseignant",
+    "student": "Étudiant"
+  },
+  "auth": {
+    "welcome": "Bienvenue sur Atrium",
+    "loginTab": "Connexion",
+    "registerTab": "Créer un compte",
+    "email": "Adresse e-mail",
+    "password": "Mot de passe",
+    "displayName": "Nom affiché",
+    "loginSubmit": "Se connecter",
+    "registerSubmit": "Créer le compte",
+    "registerHint": "Le premier compte devient propriétaire de l'organisation."
+  },
+  "dashboard": {
+    "title": "Cours",
+    "subtitle": "Les cours de votre organisation",
+    "createTitle": "Créer un cours",
+    "titleLabel": "Titre du cours",
+    "summaryLabel": "Résumé",
+    "create": "Créer le cours",
+    "empty": "Aucun cours pour le moment.",
+    "emptyStudent": "Vous n'êtes inscrit à aucun cours pour le moment.",
+    "enrolled": "Inscrit",
+    "managing": "Vous gérez ce cours"
+  },
+  "course": {
+    "back": "Retour aux cours",
+    "sections": "Sections",
+    "addSection": "Ajouter une section",
+    "sectionTitle": "Titre de la section",
+    "add": "Ajouter",
+    "resources": "Ressources",
+    "noResources": "Aucune ressource dans cette section.",
+    "addResource": "Ajouter une ressource",
+    "resourceType": "Type",
+    "typePage": "Page",
+    "typeURL": "Lien",
+    "resourceTitle": "Titre",
+    "content": "Contenu",
+    "url": "URL",
+    "createResource": "Ajouter la ressource",
+    "deleteResource": "Supprimer la ressource",
+    "enrol": "Inscrire un utilisateur",
+    "enrolEmail": "Adresse e-mail",
+    "enrolRole": "Rôle",
+    "enrolSubmit": "Inscrire",
+    "members": "Membres",
+    "remove": "Retirer",
+    "deleteCourse": "Supprimer le cours",
+    "deleteConfirm": "Supprimer ce cours et tout son contenu ?",
+    "noMembers": "Aucun membre pour le moment.",
+    "emptySections": "Aucune section pour le moment.",
+    "editTitle": "Titre du cours",
+    "editSummary": "Résumé",
+    "save": "Enregistrer les modifications",
+    "edit": "Modifier le cours"
+  },
+  "errors": {
+    "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
+    "auth_email_taken": "Cette adresse e-mail est déjà inscrite.",
+    "auth_required": "Veuillez vous connecter.",
+    "auth_invalid_session": "Votre session a expiré. Veuillez vous reconnecter.",
+    "validation_error": "Veuillez vérifier les champs indiqués.",
+    "forbidden": "Vous n'êtes pas autorisé à effectuer cette action.",
+    "csrf_invalid": "Le jeton de sécurité a expiré. Rechargez la page.",
+    "course_not_found": "Cours introuvable.",
+    "user_not_found": "Aucun utilisateur avec cette adresse e-mail.",
+    "not_found": "Introuvable.",
+    "internal_error": "Erreur interne du serveur.",
+    "network_error": "Impossible de joindre le serveur.",
+    "payload_too_large": "La requête est trop volumineuse.",
+    "invalid_json": "Requête invalide."
+  }
+}

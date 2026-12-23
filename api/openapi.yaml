@@ -1,0 +1,774 @@
+openapi: 3.1.0
+info:
+  title: Atrium API
+  version: 0.1.0
+  description: |
+    REST API for the Atrium LMS. Browser clients authenticate with the
+    `atrium_session` HttpOnly cookie and must send the `X-CSRF-Token` header
+    obtained from `/auth/login`, `/auth/register` or `/auth/me` on every
+    mutating request.
+servers:
+  - url: /api/v1
+paths:
+  /meta:
+    get:
+      summary: Application metadata and module manifests
+      responses:
+        '200':
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Meta'
+  /auth/register:
+    post:
+      summary: Create the first account (becomes owner) or a student account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInput'
+      responses:
+        '201':
+          description: Account created and session cookie set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /auth/login:
+    post:
+      summary: Login with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+      responses:
+        '200':
+          description: Session cookie set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Error'
+  /auth/logout:
+    post:
+      summary: Destroy the current session
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Logged out
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /auth/me:
+    get:
+      summary: Current user, active role and CSRF token
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Current principal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Error'
+  /courses:
+    get:
+      summary: List courses visible to the current user
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Courses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [courses]
+                properties:
+                  courses:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CourseSummary'
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a course (owner or teacher)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCourseInput'
+      responses:
+        '201':
+          description: Course created with a default section
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseDetail'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get a course with sections, resources and (for managers) enrolments
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Course detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseDetail'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      summary: Update course title or summary
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCourseInput'
+      responses:
+        '200':
+          description: Updated course
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Delete a course and all its content
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/sections:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Add a section to a course
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  maxLength: 150
+      responses:
+        '201':
+          description: Section created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Section'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/resources:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Add a page or URL resource to a section
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateResourceInput'
+      responses:
+        '201':
+          description: Resource created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/resources/{resourceId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+      - name: resourceId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete a resource
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/enrolments:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    post:
+      summary: Enrol a user by email with a teacher or student role
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                role:
+                  type: string
+                  enum: [teacher, student]
+      responses:
+        '201':
+          description: Enrolment created or updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Enrolment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/enrolments/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Remove a user from a course
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Removed (idempotent)
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /audit/events:
+    get:
+      summary: List recent audit events (owner only)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+        '403':
+          $ref: '#/components/responses/Error'
+  /plugins:
+    get:
+      summary: List discovered WebAssembly plugins and their status
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Plugins (loaded or invalid)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plugins]
+                properties:
+                  plugins:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginInfo'
+        '401':
+          $ref: '#/components/responses/Error'
+  /plugins/{pluginId}/actions/{action}:
+    parameters:
+      - name: pluginId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Invoke a plugin action (GET)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: lang
+          in: query
+          schema:
+            type: string
+        - name: Accept-Language
+          in: header
+          schema:
+            type: string
+      responses:
+        '200':
+          description: JSON produced by the plugin action
+          content:
+            application/json:
+              schema: {}
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Invoke a plugin action (POST)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {}
+      responses:
+        '200':
+          description: JSON produced by the plugin action
+          content:
+            application/json:
+              schema: {}
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: atrium_session
+  parameters:
+    CSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+    CourseID:
+      name: courseId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples: [validation_error, forbidden, csrf.invalid, course.not_found]
+            message:
+              type: string
+            fields:
+              type: object
+              additionalProperties:
+                type: string
+    User:
+      type: object
+      required: [id, email, display_name]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        created_at:
+          type: string
+    RegisterInput:
+      type: object
+      required: [email, password, display_name]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    AuthResponse:
+      type: object
+      required: [user, csrf_token]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        csrf_token:
+          type: string
+    Me:
+      type: object
+      required: [user, role, org_id, csrf_token]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        role:
+          type: string
+          enum: [owner, teacher, student]
+        org_id:
+          type: string
+        csrf_token:
+          type: string
+    Meta:
+      type: object
+      required: [name, version, modules]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleManifest'
+    ModuleManifest:
+      type: object
+      required: [id, version, description]
+      properties:
+        id:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        dependencies:
+          type: array
+          items:
+            type: string
+    Course:
+      type: object
+      required: [id, org_id, title, summary, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        org_id:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    CourseSummary:
+      allOf:
+        - $ref: '#/components/schemas/Course'
+        - type: object
+          required: [can_manage, enrolled]
+          properties:
+            can_manage:
+              type: boolean
+            enrolled:
+              type: boolean
+    CreateCourseInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        summary:
+          type: string
+          maxLength: 2000
+    UpdateCourseInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        summary:
+          type: string
+          maxLength: 2000
+    Section:
+      type: object
+      required: [id, course_id, title, position, created_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        position:
+          type: integer
+        created_at:
+          type: string
+    Resource:
+      type: object
+      required: [id, course_id, section_id, type, title, position, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        course_id:
+          type: string
+        section_id:
+          type: string
+        type:
+          type: string
+          enum: [page, url]
+        title:
+          type: string
+        content:
+          type: string
+        url:
+          type: string
+        position:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    CreateResourceInput:
+      type: object
+      required: [section_id, type, title]
+      properties:
+        section_id:
+          type: string
+        type:
+          type: string
+          enum: [page, url]
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        content:
+          type: string
+          description: Required for page resources, max 100000 characters
+        url:
+          type: string
+          format: uri
+          description: Required for url resources, must be http or https
+    Enrolment:
+      type: object
+      required: [course_id, user_id, role, created_at, email, display_name]
+      properties:
+        course_id:
+          type: string
+        user_id:
+          type: string
+        role:
+          type: string
+          enum: [teacher, student]
+        created_at:
+          type: string
+        email:
+          type: string
+        display_name:
+          type: string
+    CourseDetail:
+      allOf:
+        - $ref: '#/components/schemas/CourseSummary'
+        - type: object
+          required: [sections, resources]
+          properties:
+            sections:
+              type: array
+              items:
+                $ref: '#/components/schemas/Section'
+            resources:
+              type: array
+              items:
+                $ref: '#/components/schemas/Resource'
+            enrolments:
+              type: array
+              items:
+                $ref: '#/components/schemas/Enrolment'
+    PluginInfo:
+      type: object
+      required: [id, name, version, api_version, status]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        api_version:
+          type: integer
+        entrypoint:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+          description: 'Supported capabilities: events, storage'
+        events:
+          type: array
+          items:
+            type: string
+        actions:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+              description:
+                type: string
+        config:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [loaded, invalid]
+        error:
+          type: string
+    AuditEvent:
+      type: object
+      required: [id, org_id, actor_id, action, target_type, target_id, created_at]
+      properties:
+        id:
+          type: string
+        org_id:
+          type: string
+        actor_id:
+          type: string
+        action:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: string
+        metadata:
+          type: object
+        created_at:
+          type: string

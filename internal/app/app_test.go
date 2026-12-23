@@ -1,0 +1,562 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jwaechter/atrium/internal/platform/config"
+)
+
+type response struct {
+	status int
+	raw    []byte
+	data   map[string]any
+}
+
+type testClient struct {
+	t      *testing.T
+	base   string
+	client *http.Client
+	csrf   string
+}
+
+func newTestClient(t *testing.T, base string) *testClient {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testClient{t: t, base: base, client: &http.Client{Jar: jar}}
+}
+
+func (c *testClient) do(method, path string, payload any, sendCSRF bool, csrfOverride *string) response {
+	c.t.Helper()
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		body = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	if sendCSRF {
+		token := c.csrf
+		if csrfOverride != nil {
+			token = *csrfOverride
+		}
+		if token != "" {
+			req.Header.Set("X-CSRF-Token", token)
+		}
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := response{status: resp.StatusCode, raw: raw}
+	if len(raw) > 0 && strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+		_ = json.Unmarshal(raw, &out.data)
+	}
+	return out
+}
+
+func (c *testClient) get(path string) response {
+	return c.do(http.MethodGet, path, nil, false, nil)
+}
+
+func (c *testClient) post(path string, payload any) response {
+	return c.do(http.MethodPost, path, payload, true, nil)
+}
+
+func (c *testClient) patch(path string, payload any) response {
+	return c.do(http.MethodPatch, path, payload, true, nil)
+}
+
+func (c *testClient) delete(path string) response {
+	return c.do(http.MethodDelete, path, nil, true, nil)
+}
+
+func (c *testClient) setCSRF(resp response) {
+	c.t.Helper()
+	token, _ := resp.data["csrf_token"].(string)
+	if token == "" {
+		c.t.Fatalf("missing csrf_token in response: %s", resp.raw)
+	}
+	c.csrf = token
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, *App) {
+	t.Helper()
+	return newTestServerWithPlugins(t)
+}
+
+func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Server, *App) {
+	t.Helper()
+	pluginsDir := filepath.Join(t.TempDir(), "plugins")
+	if len(pluginNames) > 0 {
+		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range pluginNames {
+			copyDir(t, filepath.Join("..", "..", "examples", "plugins", name), filepath.Join(pluginsDir, name))
+		}
+	}
+	cfg := config.Config{
+		Addr:          ":0",
+		DBDriver:      "sqlite",
+		DBDSN:         filepath.Join(t.TempDir(), "atrium.db"),
+		BcryptCost:    4,
+		SessionTTL:    time.Hour,
+		CookieSecure:  false,
+		LogLevel:      slog.LevelError,
+		PluginsDir:    pluginsDir,
+		PluginDataDir: filepath.Join(t.TempDir(), "plugin-data"),
+		PluginTimeout: 3 * time.Second,
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	application, err := New(context.Background(), cfg, logger)
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	server := httptest.NewServer(application.Handler)
+	t.Cleanup(func() {
+		server.Close()
+		_ = application.Close()
+	})
+	return server, application
+}
+
+func copyDir(t *testing.T, src, dst string) {
+	t.Helper()
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatalf("read %s: %v", src, err)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+		if entry.IsDir() {
+			copyDir(t, srcPath, dstPath)
+			continue
+		}
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dstPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func expectStatus(t *testing.T, resp response, want int) {
+	t.Helper()
+	if resp.status != want {
+		t.Fatalf("status = %d, want %d; body=%s", resp.status, want, resp.raw)
+	}
+}
+
+func errorCode(t *testing.T, resp response) string {
+	t.Helper()
+	errObj, _ := resp.data["error"].(map[string]any)
+	code, _ := errObj["code"].(string)
+	return code
+}
+
+func errorFields(t *testing.T, resp response) map[string]any {
+	t.Helper()
+	errObj, _ := resp.data["error"].(map[string]any)
+	fields, _ := errObj["fields"].(map[string]any)
+	return fields
+}
+
+func TestHealthMetaAndSPA(t *testing.T) {
+	server, _ := newTestServer(t)
+	client := newTestClient(t, server.URL)
+
+	health := client.get("/healthz")
+	expectStatus(t, health, http.StatusOK)
+	if health.data["status"] != "ok" {
+		t.Fatalf("unexpected health: %s", health.raw)
+	}
+
+	meta := client.get("/api/v1/meta")
+	expectStatus(t, meta, http.StatusOK)
+	if meta.data["name"] != "Atrium" {
+		t.Fatalf("unexpected meta: %s", meta.raw)
+	}
+	modules, _ := meta.data["modules"].([]any)
+	ids := map[string]bool{}
+	for _, m := range modules {
+		if obj, ok := m.(map[string]any); ok {
+			if id, ok := obj["id"].(string); ok {
+				ids[id] = true
+			}
+		}
+	}
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins"} {
+		if !ids[want] {
+			t.Errorf("module %q missing from meta: %v", want, ids)
+		}
+	}
+
+	spa := client.get("/")
+	expectStatus(t, spa, http.StatusOK)
+	if !strings.Contains(string(spa.raw), `<div id="root">`) {
+		t.Fatalf("SPA index not served: %s", spa.raw)
+	}
+	nested := client.get("/courses/abc")
+	expectStatus(t, nested, http.StatusOK)
+	if !strings.Contains(string(nested.raw), `<div id="root">`) {
+		t.Fatalf("SPA fallback not served: %s", nested.raw)
+	}
+	missingAsset := client.get("/assets/does-not-exist.js")
+	expectStatus(t, missingAsset, http.StatusNotFound)
+
+	unknownAPI := client.get("/api/v1/does-not-exist")
+	expectStatus(t, unknownAPI, http.StatusNotFound)
+	if code := errorCode(t, unknownAPI); code != "not_found" {
+		t.Fatalf("unexpected API 404 code: %q", code)
+	}
+}
+
+func TestHTTPApplicationFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	anon := newTestClient(t, server.URL)
+
+	unauth := anon.get("/api/v1/courses")
+	expectStatus(t, unauth, http.StatusUnauthorized)
+	if code := errorCode(t, unauth); code != "auth.required" {
+		t.Fatalf("unexpected error code %q", code)
+	}
+
+	invalid := anon.post("/api/v1/auth/register", map[string]any{
+		"email": "not-an-email", "password": "short", "display_name": "",
+	})
+	expectStatus(t, invalid, http.StatusBadRequest)
+	if code := errorCode(t, invalid); code != "validation_error" {
+		t.Fatalf("unexpected validation code %q", code)
+	}
+	fields := errorFields(t, invalid)
+	for _, field := range []string{"email", "password", "display_name"} {
+		if _, ok := fields[field]; !ok {
+			t.Errorf("missing validation field %q: %v", field, fields)
+		}
+	}
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	me := alice.get("/api/v1/auth/me")
+	expectStatus(t, me, http.StatusOK)
+	if me.data["role"] != "owner" || me.data["org_id"] != "org_default" {
+		t.Fatalf("first user should be owner: %s", me.raw)
+	}
+
+	// Missing and wrong CSRF tokens are rejected on mutations.
+	noCSRF := alice.do(http.MethodPost, "/api/v1/courses", map[string]any{"title": "X"}, true, ptr(""))
+	expectStatus(t, noCSRF, http.StatusForbidden)
+	if code := errorCode(t, noCSRF); code != "csrf.invalid" {
+		t.Fatalf("expected csrf.invalid, got %q", code)
+	}
+	badCSRF := alice.do(http.MethodPost, "/api/v1/courses", map[string]any{"title": "X"}, true, ptr("wrong"))
+	expectStatus(t, badCSRF, http.StatusForbidden)
+
+	created := alice.post("/api/v1/courses", map[string]any{"title": " Biology ", "summary": "Cells"})
+	expectStatus(t, created, http.StatusCreated)
+	courseID, _ := created.data["id"].(string)
+	if courseID == "" || created.data["title"] != "Biology" || created.data["can_manage"] != true {
+		t.Fatalf("unexpected course response: %s", created.raw)
+	}
+	sections, _ := created.data["sections"].([]any)
+	if len(sections) != 1 {
+		t.Fatalf("expected default section, got %s", created.raw)
+	}
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	expectStatus(t, bobMe, http.StatusOK)
+	if bobMe.data["role"] != "student" {
+		t.Fatalf("second user should be student: %s", bobMe.raw)
+	}
+
+	forbiddenCreate := bob.post("/api/v1/courses", map[string]any{"title": "Nope"})
+	expectStatus(t, forbiddenCreate, http.StatusForbidden)
+	if code := errorCode(t, forbiddenCreate); code != "forbidden" {
+		t.Fatalf("unexpected code %q", code)
+	}
+	bobList := bob.get("/api/v1/courses")
+	expectStatus(t, bobList, http.StatusOK)
+	if list, _ := bobList.data["courses"].([]any); len(list) != 0 {
+		t.Fatalf("student should have no courses: %s", bobList.raw)
+	}
+	bobCourse := bob.get("/api/v1/courses/" + courseID)
+	expectStatus(t, bobCourse, http.StatusForbidden)
+
+	enrol := alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	})
+	expectStatus(t, enrol, http.StatusCreated)
+	if enrol.data["email"] != "bob@example.com" {
+		t.Fatalf("unexpected enrolment: %s", enrol.raw)
+	}
+
+	bobList = bob.get("/api/v1/courses")
+	expectStatus(t, bobList, http.StatusOK)
+	courses, _ := bobList.data["courses"].([]any)
+	if len(courses) != 1 {
+		t.Fatalf("expected enrolled course: %s", bobList.raw)
+	}
+	summary := courses[0].(map[string]any)
+	if summary["enrolled"] != true || summary["can_manage"] != false {
+		t.Fatalf("unexpected course summary: %s", bobList.raw)
+	}
+
+	bobCourse = bob.get("/api/v1/courses/" + courseID)
+	expectStatus(t, bobCourse, http.StatusOK)
+	if bobCourse.data["can_manage"] != false || bobCourse.data["enrolled"] != true {
+		t.Fatalf("unexpected student course detail: %s", bobCourse.raw)
+	}
+	if _, hasEnrolments := bobCourse.data["enrolments"]; hasEnrolments {
+		t.Fatalf("student should not receive enrolment list: %s", bobCourse.raw)
+	}
+
+	section := alice.post("/api/v1/courses/"+courseID+"/sections", map[string]any{"title": "Week 1"})
+	expectStatus(t, section, http.StatusCreated)
+	sectionID, _ := section.data["id"].(string)
+	if sectionID == "" || section.data["position"] != float64(2) {
+		t.Fatalf("unexpected section: %s", section.raw)
+	}
+	page := alice.post("/api/v1/courses/"+courseID+"/resources", map[string]any{
+		"section_id": sectionID, "type": "page", "title": "Reading", "content": "Chapter 1",
+	})
+	expectStatus(t, page, http.StatusCreated)
+	link := alice.post("/api/v1/courses/"+courseID+"/resources", map[string]any{
+		"section_id": sectionID, "type": "url", "title": "Reference", "url": "https://example.com",
+	})
+	expectStatus(t, link, http.StatusCreated)
+
+	bobCourse = bob.get("/api/v1/courses/" + courseID)
+	expectStatus(t, bobCourse, http.StatusOK)
+	if resources, _ := bobCourse.data["resources"].([]any); len(resources) != 2 {
+		t.Fatalf("student should see resources: %s", bobCourse.raw)
+	}
+
+	forbiddenActions := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, "/api/v1/courses/" + courseID + "/sections", map[string]any{"title": "No"}},
+		{http.MethodPost, "/api/v1/courses/" + courseID + "/resources", map[string]any{"section_id": sectionID, "type": "page", "title": "No", "content": "x"}},
+		{http.MethodPatch, "/api/v1/courses/" + courseID, map[string]any{"title": "No"}},
+		{http.MethodDelete, "/api/v1/courses/" + courseID, nil},
+		{http.MethodPost, "/api/v1/courses/" + courseID + "/enrolments", map[string]any{"email": "alice@example.com", "role": "student"}},
+	}
+	for _, action := range forbiddenActions {
+		resp := bob.do(action.method, action.path, action.body, true, nil)
+		expectStatus(t, resp, http.StatusForbidden)
+	}
+	bobAudit := bob.get("/api/v1/audit/events")
+	expectStatus(t, bobAudit, http.StatusForbidden)
+
+	aliceAudit := alice.get("/api/v1/audit/events")
+	expectStatus(t, aliceAudit, http.StatusOK)
+	events, _ := aliceAudit.data["events"].([]any)
+	seen := map[string]bool{}
+	for _, event := range events {
+		if obj, ok := event.(map[string]any); ok {
+			if action, ok := obj["action"].(string); ok {
+				seen[action] = true
+			}
+		}
+	}
+	for _, action := range []string{"course.created", "enrolment.created", "section.created", "resource.created"} {
+		if !seen[action] {
+			t.Errorf("missing audit action %q in %s", action, aliceAudit.raw)
+		}
+	}
+
+	unenrol := alice.delete("/api/v1/courses/" + courseID + "/enrolments/" + "bob-id-placeholder")
+	expectStatus(t, unenrol, http.StatusNoContent)
+	// Look up Bob's actual id from the course enrolments.
+	aliceCourse := alice.get("/api/v1/courses/" + courseID)
+	expectStatus(t, aliceCourse, http.StatusOK)
+	enrolments, _ := aliceCourse.data["enrolments"].([]any)
+	if len(enrolments) != 1 {
+		t.Fatalf("expected one enrolment: %s", aliceCourse.raw)
+	}
+	bobID, _ := enrolments[0].(map[string]any)["user_id"].(string)
+	expectStatus(t, alice.delete("/api/v1/courses/"+courseID+"/enrolments/"+bobID), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID), http.StatusForbidden)
+
+	expectStatus(t, bob.post("/api/v1/auth/logout", nil), http.StatusNoContent)
+	expectStatus(t, bob.get("/api/v1/auth/me"), http.StatusUnauthorized)
+	badLogin := bob.post("/api/v1/auth/login", map[string]any{"email": "bob@example.com", "password": "wrong-password"})
+	expectStatus(t, badLogin, http.StatusUnauthorized)
+	if code := errorCode(t, badLogin); code != "auth.invalid_credentials" {
+		t.Fatalf("unexpected login error %q", code)
+	}
+	login := bob.post("/api/v1/auth/login", map[string]any{"email": "bob@example.com", "password": "password123"})
+	expectStatus(t, login, http.StatusOK)
+	bob.setCSRF(login)
+	expectStatus(t, bob.get("/api/v1/auth/me"), http.StatusOK)
+
+	expectStatus(t, alice.post("/api/v1/auth/logout", nil), http.StatusNoContent)
+	expectStatus(t, alice.get("/api/v1/auth/me"), http.StatusUnauthorized)
+}
+
+func TestCreateAdminCommand(t *testing.T) {
+	server, application := newTestServer(t)
+	ctx := context.Background()
+	if err := application.CreateAdmin(ctx, "root@example.com", "password123", "Root"); err != nil {
+		t.Fatalf("CreateAdmin first: %v", err)
+	}
+
+	client := newTestClient(t, server.URL)
+	login := client.post("/api/v1/auth/login", map[string]any{"email": "root@example.com", "password": "password123"})
+	expectStatus(t, login, http.StatusOK)
+	client.setCSRF(login)
+	me := client.get("/api/v1/auth/me")
+	expectStatus(t, me, http.StatusOK)
+	if me.data["role"] != "owner" {
+		t.Fatalf("expected owner role: %s", me.raw)
+	}
+
+	// Register a normal user, then promote them with CreateAdmin.
+	other := newTestClient(t, server.URL)
+	reg := other.post("/api/v1/auth/register", map[string]any{
+		"email": "user@example.com", "password": "password123", "display_name": "User",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	other.setCSRF(reg)
+	otherMe := other.get("/api/v1/auth/me")
+	if otherMe.data["role"] != "student" {
+		t.Fatalf("expected student: %s", otherMe.raw)
+	}
+	if err := application.CreateAdmin(ctx, "user@example.com", "irrelevant-password", "User"); err != nil {
+		t.Fatalf("CreateAdmin existing: %v", err)
+	}
+	otherMe = other.get("/api/v1/auth/me")
+	if otherMe.data["role"] != "owner" {
+		t.Fatalf("expected promoted owner: %s", otherMe.raw)
+	}
+}
+
+func TestPluginHTTPActionsAndEvents(t *testing.T) {
+	server, _ := newTestServerWithPlugins(t, "study-tips", "course-journal")
+	anon := newTestClient(t, server.URL)
+
+	unauth := anon.get("/api/v1/plugins")
+	expectStatus(t, unauth, http.StatusUnauthorized)
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	me := alice.get("/api/v1/auth/me")
+	expectStatus(t, me, http.StatusOK)
+	aliceID, _ := me.data["user"].(map[string]any)["id"].(string)
+	if aliceID == "" {
+		t.Fatalf("missing user id: %s", me.raw)
+	}
+
+	list := alice.get("/api/v1/plugins")
+	expectStatus(t, list, http.StatusOK)
+	plugins, _ := list.data["plugins"].([]any)
+	if len(plugins) != 2 {
+		t.Fatalf("expected 2 plugins, got %s", list.raw)
+	}
+	statuses := map[string]string{}
+	for _, item := range plugins {
+		obj := item.(map[string]any)
+		statuses[obj["id"].(string)] = obj["status"].(string)
+	}
+	if statuses["study-tips"] != "loaded" || statuses["course-journal"] != "loaded" {
+		t.Fatalf("unexpected plugin statuses: %+v", statuses)
+	}
+
+	tip := alice.get("/api/v1/plugins/study-tips/actions/tip?lang=fr")
+	expectStatus(t, tip, http.StatusOK)
+	if tip.data["plugin"] != "study-tips" || tip.data["locale"] != "fr" || tip.data["text"] == "" {
+		t.Fatalf("unexpected tip response: %s", tip.raw)
+	}
+	tipPost := alice.post("/api/v1/plugins/study-tips/actions/tip", map[string]any{"anything": true})
+	expectStatus(t, tipPost, http.StatusOK)
+
+	missingPlugin := alice.get("/api/v1/plugins/nope/actions/tip")
+	expectStatus(t, missingPlugin, http.StatusNotFound)
+	if code := errorCode(t, missingPlugin); code != "plugin.not_found" {
+		t.Fatalf("unexpected missing plugin code: %q", code)
+	}
+	missingAction := alice.get("/api/v1/plugins/study-tips/actions/nope")
+	expectStatus(t, missingAction, http.StatusNotFound)
+	if code := errorCode(t, missingAction); code != "plugin.action_not_found" {
+		t.Fatalf("unexpected missing action code: %q", code)
+	}
+
+	// Registration already emitted user.registered and the event plugin persisted it.
+	summary := alice.get("/api/v1/plugins/course-journal/actions/summary")
+	expectStatus(t, summary, http.StatusOK)
+	if summary.data["count"] != float64(1) {
+		t.Fatalf("expected user.registered event: %s", summary.raw)
+	}
+
+	created := alice.post("/api/v1/courses", map[string]any{"title": "Math", "summary": "Algebra"})
+	expectStatus(t, created, http.StatusCreated)
+	courseID, _ := created.data["id"].(string)
+
+	summary = alice.get("/api/v1/plugins/course-journal/actions/summary")
+	expectStatus(t, summary, http.StatusOK)
+	if summary.data["count"] != float64(2) {
+		t.Fatalf("expected course.created event: %s", summary.raw)
+	}
+	entries, _ := summary.data["entries"].([]any)
+	last := entries[len(entries)-1].(map[string]any)
+	if last["event"] != "course.created" || last["target_id"] != courseID {
+		t.Fatalf("unexpected last journal entry: %+v", last)
+	}
+	data, _ := last["data"].(map[string]any)
+	if data["title"] != "Math" {
+		t.Fatalf("event metadata missing: %+v", last)
+	}
+}
+
+func ptr(s string) *string { return &s }

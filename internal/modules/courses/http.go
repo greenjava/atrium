@@ -1,0 +1,223 @@
+package courses
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/httpapi"
+)
+
+// Handler exposes course HTTP endpoints.
+type Handler struct {
+	svc *Service
+}
+
+// NewHandler returns a courses HTTP handler.
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+// RegisterRoutes registers course routes wrapped by mw.
+func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.Handler) {
+	mux.Handle("GET /api/v1/courses", mw(http.HandlerFunc(h.list)))
+	mux.Handle("POST /api/v1/courses", mw(http.HandlerFunc(h.create)))
+	mux.Handle("GET /api/v1/courses/{id}", mw(http.HandlerFunc(h.get)))
+	mux.Handle("PATCH /api/v1/courses/{id}", mw(http.HandlerFunc(h.update)))
+	mux.Handle("DELETE /api/v1/courses/{id}", mw(http.HandlerFunc(h.remove)))
+	mux.Handle("POST /api/v1/courses/{id}/sections", mw(http.HandlerFunc(h.createSection)))
+	mux.Handle("POST /api/v1/courses/{id}/resources", mw(http.HandlerFunc(h.createResource)))
+	mux.Handle("DELETE /api/v1/courses/{id}/resources/{resourceID}", mw(http.HandlerFunc(h.removeResource)))
+	mux.Handle("POST /api/v1/courses/{id}/enrolments", mw(http.HandlerFunc(h.enrol)))
+	mux.Handle("DELETE /api/v1/courses/{id}/enrolments/{userID}", mw(http.HandlerFunc(h.unenrol)))
+}
+
+func (h *Handler) principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+	}
+	return p, ok
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := httpapi.DecodeJSON(w, r, dst); err != nil {
+		if httpapi.IsTooLarge(err) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body is too large", nil)
+			return false
+		}
+		httpapi.BadRequest(w, "invalid_json", "Request body must be a valid JSON object", nil)
+		return false
+	}
+	return true
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	courses, err := h.svc.List(r.Context(), p)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"courses": courses})
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in CreateCourseInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	detail, err := h.svc.Create(r.Context(), p, in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, detail)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	detail, err := h.svc.Get(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, detail)
+}
+
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in UpdateCourseInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	course, err := h.svc.Update(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, course)
+}
+
+func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete(r.Context(), p, r.PathValue("id")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) createSection(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in CreateSectionInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	section, err := h.svc.CreateSection(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, section)
+}
+
+func (h *Handler) createResource(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in CreateResourceInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	resource, err := h.svc.AddResource(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, resource)
+}
+
+func (h *Handler) removeResource(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteResource(r.Context(), p, r.PathValue("id"), r.PathValue("resourceID")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) enrol(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var in EnrolInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	enrolment, err := h.svc.Enrol(r.Context(), p, r.PathValue("id"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusCreated, enrolment)
+}
+
+func (h *Handler) unenrol(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Unenrol(r.Context(), p, r.PathValue("id"), r.PathValue("userID")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func writeServiceError(w http.ResponseWriter, err error) {
+	var validation *ValidationError
+	switch {
+	case errors.As(err, &validation):
+		httpapi.BadRequest(w, "validation_error", "Validation failed", validation.Fields)
+	case errors.Is(err, ErrForbidden):
+		httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
+	case errors.Is(err, ErrCourseNotFound):
+		httpapi.NotFound(w, "course.not_found", "Course not found")
+	case errors.Is(err, ErrSectionNotFound):
+		httpapi.NotFound(w, "section.not_found", "Section not found")
+	case errors.Is(err, ErrResourceNotFound):
+		httpapi.NotFound(w, "resource.not_found", "Resource not found")
+	case errors.Is(err, ErrUserNotFound):
+		httpapi.NotFound(w, "user.not_found", "User not found")
+	case errors.Is(err, ErrUserNotInOrg):
+		httpapi.BadRequest(w, "validation_error", "Validation failed",
+			map[string]string{"email": "user is not a member of the organization"})
+	default:
+		httpapi.Internal(w)
+	}
+}

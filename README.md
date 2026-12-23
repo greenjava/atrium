@@ -1,0 +1,222 @@
+# Atrium
+
+Atrium is a lightweight, modular learning management system for small
+organizations (schools, associations, universities, independent teachers).
+It is designed to be easy to self-host as a single Go binary.
+
+The first milestone implements the core platform:
+
+- user accounts, cookie sessions, CSRF protection and bcrypt passwords;
+- one organization with owner / teacher / student roles and a capability matrix;
+- courses, sections, enrolments by email, page and URL resources;
+- a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
+- a React + TypeScript single-page application embedded in the binary;
+- English and French UI with a translation parity test;
+- an audit trail and a domain event stream;
+- sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions and
+  event hooks, plus example plugins;
+- SQLite by default, PostgreSQL as an optional driver;
+- an explicit module registry and architecture boundary tests.
+
+## Quick start
+
+Requirements: Go 1.26+, Node.js 24+ (Node is only needed to build the frontend).
+
+```bash
+make setup
+make build
+./bin/atrium serve
+```
+
+Open <http://localhost:8080>. The first registered account becomes the
+organization owner. You can also create an owner from the command line:
+
+```bash
+ATRIUM_DB_DSN=./atrium.db ./bin/atrium create-admin \
+  -email admin@example.com -password 'change-me-please' -name 'Admin'
+```
+
+Optional example plugins can be installed by copying their directories into
+`plugins/` before starting the server (see [Plugins](#plugins-webassembly)):
+
+```bash
+make demo-plugins
+./bin/atrium plugins list
+```
+
+For development with hot reload:
+
+```bash
+# single command: starts the Go API on :8080 and Vite on :5173
+make dev
+```
+
+Or in two terminals:
+
+```bash
+# terminal 1: API on :8080
+go run ./cmd/atrium serve
+
+# terminal 2: Vite dev server on :5173 with /api proxy
+cd web && npm run dev
+```
+
+Vite proxies `/api` to `http://localhost:8080`; the Go server must be running
+for the frontend to work. Open <http://localhost:5173> during development.
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `ATRIUM_ADDR` | `:8080` | Listen address |
+| `ATRIUM_DB_DRIVER` | `sqlite` | `sqlite` or `postgres` |
+| `ATRIUM_DB_DSN` | `atrium.db` | SQLite path or PostgreSQL DSN |
+| `ATRIUM_BCRYPT_COST` | `12` | bcrypt cost (4-31) |
+| `ATRIUM_SESSION_TTL_HOURS` | `720` | Session lifetime |
+| `ATRIUM_COOKIE_SECURE` | `false` | Set `Secure` on the session cookie (enable behind HTTPS) |
+| `ATRIUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `ATRIUM_PLUGINS_DIR` | `plugins` | Directory scanned for WebAssembly plugins (restart to reload) |
+| `ATRIUM_PLUGIN_DATA_DIR` | `plugin-data` | Per-plugin persistent storage directory (`/data` in WASM) |
+| `ATRIUM_PLUGIN_TIMEOUT_MS` | `3000` | Timeout per plugin invocation |
+
+Commands:
+
+```text
+atrium [serve] --addr :8080     start the server (applies migrations automatically)
+atrium migrate                  apply migrations and exit
+atrium create-admin [flags]     create or promote an organization owner
+atrium plugins list             list discovered WebAssembly plugins
+atrium version                  print the version
+```
+
+Self-hosting notes: the SQLite database is a single file next to the binary;
+back it up with `sqlite3 atrium.db ".backup backup.db"` (or stop the server and
+copy the file). Put a reverse proxy (Caddy, Traefik, nginx) in front for TLS
+and set `ATRIUM_COOKIE_SECURE=true`.
+
+## Plugins (WebAssembly)
+
+Drop a plugin directory into `ATRIUM_PLUGINS_DIR` (default `plugins/`) and
+restart Atrium. Each plugin is a directory with a `plugin.json` manifest and a
+WASI WebAssembly binary:
+
+```text
+plugins/
+  my-plugin/
+    plugin.json
+    plugin.wasm
+```
+
+The manifest declares the plugin id, version, host API version, capabilities
+(`events`, `storage`), subscribed events and HTTP-invocable actions. Plugins
+run in a wazero sandbox: no network access, no filesystem except their own
+`plugin-data/<id>` directory mounted as `/data` when `storage` is granted, a
+64 MiB memory limit, a per-call timeout, bounded input/output and serialized
+per-plugin execution. Event plugins receive domain events such as
+`course.created`, `course.deleted` and `user.registered`. Authenticated users
+can invoke actions through:
+
+```text
+GET|POST /api/v1/plugins/{id}/actions/{action}
+GET      /api/v1/plugins
+```
+
+Invalid plugins are reported in `atrium plugins list` and `/api/v1/plugins`
+with status `invalid` and do not prevent the server from starting. Plugins are
+loaded at startup only (no hot reload). Two examples are provided in
+[`examples/plugins/`](examples/plugins/README.md): `study-tips` (action only)
+and `course-journal` (events + storage). The invocation contract is documented
+in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
+rationale in [`docs/adr/0004-wasm-plugins.md`](docs/adr/0004-wasm-plugins.md).
+
+## Architecture
+
+Atrium is a **modular monolith**:
+
+```text
+cmd/atrium            CLI entry point and process wiring
+internal/app          composition root, migrations, HTTP middleware
+internal/platform     shared infrastructure and contracts (no feature logic)
+  audit               Recorder interface
+  auth                request principal context
+  authz               roles and capability matrix
+  config              environment configuration
+  database            connection, migrations, dialect helpers
+  directory           cross-module user lookup contract
+  httpapi             JSON helpers, errors, middleware
+  idgen               UUIDs and random tokens
+  module              module manifest registry
+  plugin              sandboxed WebAssembly plugin runtime (wazero)
+  testutil            test helpers
+internal/modules
+  identity            users, sessions, password authentication
+  orgs                organizations and memberships
+  courses             courses, sections, enrolments, resources
+  audit               audit event storage and read API
+  plugins             plugin listing and action HTTP endpoints
+examples/plugins      example WASM plugins (source + built plugin.wasm)
+web                   React + TypeScript SPA (embedded via go:embed)
+api/openapi.yaml      REST contract
+docs/adr              architecture decision records
+```
+
+Rules enforced by `internal/app/architecture_test.go`:
+
+- a feature module never imports another feature module; cross-module reads go
+  through consumer-defined interfaces wired in `internal/app`;
+- platform packages never import feature modules or the app;
+- feature modules never import the app or CLI.
+
+See [`docs/MODULES.md`](docs/MODULES.md) for the module contract and how to add
+a module or extension point.
+
+## Testing and guardrails
+
+The project treats tests as the contract that makes AI-assisted changes safe.
+`make check` (and CI) runs:
+
+- Go unit and integration tests with the race detector (`go test -race ./...`);
+- HTTP end-to-end tests against a real SQLite database and full middleware;
+- authorization matrix tests for every service action;
+- migration tests, including rollback of failed migrations;
+- architecture import-boundary tests;
+- plugin runtime tests: manifest validation, sandbox timeout recovery,
+  example plugin actions, event dispatch and per-plugin storage persistence;
+- translation key and placeholder parity tests between `en.json` and `fr.json`;
+- frontend type-checking (`tsc --noEmit`) and production build.
+
+Each module has a definition of done: migrations, service authorization and
+validation tests, HTTP contract tests, translations for user-facing strings,
+and an audit event for state-changing actions. Tests only reduce regression
+risk; they do not replace code review for security and business logic.
+
+## Known limitations (v0.1)
+
+- Single organization per instance (`org_default`); the schema already carries
+  `org_id` for future multi-organization support.
+- No password reset, email verification, login rate limiting or file uploads
+  yet; sessions live in the database and expire after 30 days by default.
+- PostgreSQL support is implemented through the same dialect helper but CI
+  currently runs SQLite integration tests only.
+- Validation messages returned in `error.fields` are English; the UI translates
+  stable error codes, and field-level localization will come with the i18n
+  server catalogs.
+- No cron/queue worker yet; scheduled tasks will arrive with notifications and
+  assignments. Audit writes are best-effort; plugin event dispatch is
+  synchronous and failures are logged without failing the user request.
+- Plugins have no outbound network capability, no database access, no admin UI
+  or per-plugin settings form yet, and require a server restart to load or
+  unload. Only the `events` and `storage` capabilities exist in API v1.
+- Any authenticated user can list plugins and invoke declared actions; finer
+  per-plugin permissions are not implemented yet.
+
+## Roadmap
+
+Near term: assignments and submissions, gradebook, forums, quiz engine and
+question bank, notifications, file uploads/S3, groups and cohorts, course
+completion, reporting, LTI 1.3, SSO (OIDC/SAML) and SCIM.
+
+Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
+capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,
+PostgreSQL hardening, multi-tenant support, search, mobile PWA, backup
+restore tooling.

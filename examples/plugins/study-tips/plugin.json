@@ -1,0 +1,15 @@
+{
+  "id": "study-tips",
+  "name": "Study Tips",
+  "description": "Returns a small study tip in English or French through an authenticated action.",
+  "version": "0.1.0",
+  "api_version": 1,
+  "entrypoint": "plugin.wasm",
+  "capabilities": [],
+  "actions": [
+    {
+      "name": "tip",
+      "description": "Return a study tip. Pass ?lang=en or ?lang=fr, or rely on Accept-Language."
+    }
+  ]
+}

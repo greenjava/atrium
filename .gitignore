@@ -1,0 +1,27 @@
+# Binaries
+/bin/
+/atrium
+*.exe
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+/data/
+/plugins/
+/plugin-data/
+
+# Coverage
+coverage.out
+coverage.html
+
+# Frontend dependencies (dist is committed because it is embedded in the Go binary)
+/web/node_modules/
+/web/.vite/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+.openidea/
+*.swp

@@ -1,0 +1,367 @@
+// Package identity handles user accounts, password authentication and sessions.
+package identity
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/jwaechter/atrium/internal/platform/audit"
+	"github.com/jwaechter/atrium/internal/platform/authz"
+	"github.com/jwaechter/atrium/internal/platform/database"
+	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/idgen"
+	"github.com/jwaechter/atrium/internal/platform/module"
+)
+
+// SessionCookieName is the name of the session cookie.
+const SessionCookieName = "atrium_session"
+
+// Sentinel errors.
+var (
+	ErrInvalidCredentials = errors.New("identity: invalid credentials")
+	ErrInvalidSession     = errors.New("identity: invalid session")
+	ErrEmailTaken         = errors.New("identity: email already registered")
+)
+
+// ValidationError carries per-field validation messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string { return "identity: validation failed" }
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// Manifest returns the module manifest.
+func Manifest() module.Manifest {
+	return module.Manifest{
+		ID:           "identity",
+		Version:      "0.1.0",
+		Description:  "Users, password authentication and sessions",
+		Dependencies: []string{"orgs"},
+	}
+}
+
+// Migrations returns this module's SQL migrations.
+func Migrations() []database.Migration {
+	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		panic(fmt.Sprintf("identity: read migration: %v", err))
+	}
+	return []database.Migration{{
+		Module:  "identity",
+		Version: 1,
+		Name:    "init",
+		SQL:     string(sql),
+	}}
+}
+
+// Provisioner assigns a newly registered user to an organization.
+type Provisioner interface {
+	JoinDefaultOrg(ctx context.Context, userID string) (orgID string, role authz.Role, err error)
+}
+
+// User is a user account.
+type User struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	CreatedAt   string `json:"created_at"`
+}
+
+// Session is an authenticated session with the raw token returned to the client.
+type Session struct {
+	Token     string
+	CSRFToken string
+	User      User
+	ExpiresAt time.Time
+}
+
+// RegisterInput is the payload for account registration.
+type RegisterInput struct {
+	Email       string
+	Password    string
+	DisplayName string
+}
+
+// Service implements authentication and user lookups.
+type Service struct {
+	db          *database.DB
+	provisioner Provisioner
+	bcryptCost  int
+	sessionTTL  time.Duration
+	dummyHash   []byte
+	now         func() time.Time
+	audit       audit.Recorder
+}
+
+// NewService returns an identity service.
+func NewService(db *database.DB, provisioner Provisioner, bcryptCost int, sessionTTL time.Duration, recorder audit.Recorder) *Service {
+	dummy, err := bcrypt.GenerateFromPassword([]byte("atrium-dummy-password"), bcryptCost)
+	if err != nil {
+		panic(fmt.Sprintf("identity: invalid bcrypt cost %d: %v", bcryptCost, err))
+	}
+	if recorder == nil {
+		recorder = audit.NopRecorder{}
+	}
+	return &Service{
+		db:          db,
+		provisioner: provisioner,
+		bcryptCost:  bcryptCost,
+		sessionTTL:  sessionTTL,
+		dummyHash:   dummy,
+		now:         time.Now,
+		audit:       recorder,
+	}
+}
+
+// Register creates a user account and starts a session.
+func (s *Service) Register(ctx context.Context, in RegisterInput) (Session, error) {
+	email := normalizeEmail(in.Email)
+	displayName := strings.TrimSpace(in.DisplayName)
+	fields := map[string]string{}
+	if err := validateEmail(email); err != nil {
+		fields["email"] = err.Error()
+	}
+	if len(in.Password) < 8 {
+		fields["password"] = "must be at least 8 characters"
+	} else if len(in.Password) > 72 {
+		fields["password"] = "must be at most 72 bytes"
+	}
+	if displayName == "" || len(displayName) > 100 {
+		fields["display_name"] = "must be between 1 and 100 characters"
+	}
+	if len(fields) > 0 {
+		return Session{}, &ValidationError{Fields: fields}
+	}
+
+	var exists int
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT 1 FROM users WHERE email = ?`), email).Scan(&exists)
+	if err == nil {
+		return Session{}, ErrEmailTaken
+	}
+	if !database.IsNoRows(err) {
+		return Session{}, fmt.Errorf("identity: check email: %w", err)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), s.bcryptCost)
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: hash password: %w", err)
+	}
+	user := User{
+		ID:          idgen.New(),
+		Email:       email,
+		DisplayName: displayName,
+		CreatedAt:   s.now().UTC().Format(time.RFC3339Nano),
+	}
+	_, err = s.db.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO users (id, email, display_name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`),
+		user.ID, user.Email, user.DisplayName, string(hash), user.CreatedAt)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return Session{}, ErrEmailTaken
+		}
+		return Session{}, fmt.Errorf("identity: insert user: %w", err)
+	}
+
+	orgID := ""
+	if s.provisioner != nil {
+		var err error
+		orgID, _, err = s.provisioner.JoinDefaultOrg(ctx, user.ID)
+		if err != nil {
+			_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM users WHERE id = ?`), user.ID)
+			return Session{}, fmt.Errorf("identity: provision user: %w", err)
+		}
+	}
+
+	session, err := s.createSession(ctx, user)
+	if err != nil {
+		return Session{}, err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID:      orgID,
+		ActorID:    user.ID,
+		Action:     "user.registered",
+		TargetType: "user",
+		TargetID:   user.ID,
+		Metadata: map[string]any{
+			"email":        user.Email,
+			"display_name": user.DisplayName,
+		},
+	})
+	return session, nil
+}
+
+// Login verifies credentials and starts a session.
+func (s *Service) Login(ctx context.Context, email, password string) (Session, error) {
+	email = normalizeEmail(email)
+	var user User
+	var hash string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT id, email, display_name, password_hash, created_at FROM users WHERE email = ?`), email).
+		Scan(&user.ID, &user.Email, &user.DisplayName, &hash, &user.CreatedAt)
+	if database.IsNoRows(err) {
+		// Perform a dummy comparison to reduce timing differences.
+		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
+		return Session{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: lookup user: %w", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
+		return Session{}, ErrInvalidCredentials
+	}
+	return s.createSession(ctx, user)
+}
+
+// Authenticate resolves a raw session token.
+func (s *Service) Authenticate(ctx context.Context, token string) (Session, error) {
+	if token == "" {
+		return Session{}, ErrInvalidSession
+	}
+	tokenHash := hashCode(token)
+	var session Session
+	var expires string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT s.csrf_token, s.expires_at, u.id, u.email, u.display_name, u.created_at
+		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`), tokenHash).
+		Scan(&session.CSRFToken, &expires, &session.User.ID, &session.User.Email, &session.User.DisplayName, &session.User.CreatedAt)
+	if database.IsNoRows(err) {
+		return Session{}, ErrInvalidSession
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: authenticate: %w", err)
+	}
+	expiresAt, err := time.Parse(time.RFC3339Nano, expires)
+	if err != nil || !s.now().Before(expiresAt) {
+		_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM sessions WHERE token_hash = ?`), tokenHash)
+		return Session{}, ErrInvalidSession
+	}
+	session.Token = token
+	session.ExpiresAt = expiresAt
+	return session, nil
+}
+
+// Logout deletes the session for token.
+func (s *Service) Logout(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM sessions WHERE token_hash = ?`), hashCode(token)); err != nil {
+		return fmt.Errorf("identity: logout: %w", err)
+	}
+	return nil
+}
+
+// FindByID returns a user by ID.
+func (s *Service) FindByID(ctx context.Context, id string) (User, error) {
+	var u User
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT id, email, display_name, created_at FROM users WHERE id = ?`), id).
+		Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt)
+	if database.IsNoRows(err) {
+		return User{}, directory.ErrUserNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("identity: find user: %w", err)
+	}
+	return u, nil
+}
+
+// FindByEmail implements directory.Users.
+func (s *Service) FindByEmail(ctx context.Context, email string) (directory.UserRef, error) {
+	var ref directory.UserRef
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT id, email, display_name FROM users WHERE email = ?`), normalizeEmail(email)).
+		Scan(&ref.ID, &ref.Email, &ref.DisplayName)
+	if database.IsNoRows(err) {
+		return directory.UserRef{}, directory.ErrUserNotFound
+	}
+	if err != nil {
+		return directory.UserRef{}, fmt.Errorf("identity: find user by email: %w", err)
+	}
+	return ref, nil
+}
+
+// ByIDs implements directory.Users.
+func (s *Service) ByIDs(ctx context.Context, ids []string) (map[string]directory.UserRef, error) {
+	result := make(map[string]directory.UserRef, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	query := s.db.Rebind(`SELECT id, email, display_name FROM users WHERE id IN (` + placeholders + `)`)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("identity: lookup users: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref directory.UserRef
+		if err := rows.Scan(&ref.ID, &ref.Email, &ref.DisplayName); err != nil {
+			return nil, fmt.Errorf("identity: scan user: %w", err)
+		}
+		result[ref.ID] = ref
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("identity: iterate users: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Service) createSession(ctx context.Context, user User) (Session, error) {
+	token, err := idgen.Token(32)
+	if err != nil {
+		return Session{}, err
+	}
+	csrf, err := idgen.Token(24)
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.now().UTC()
+	expires := now.Add(s.sessionTTL)
+	_, err = s.db.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`),
+		hashCode(token), user.ID, csrf, now.Format(time.RFC3339Nano), expires.Format(time.RFC3339Nano))
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: create session: %w", err)
+	}
+	return Session{Token: token, CSRFToken: csrf, User: user, ExpiresAt: expires}, nil
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validateEmail(email string) error {
+	if email == "" {
+		return fmt.Errorf("is required")
+	}
+	if len(email) > 254 {
+		return fmt.Errorf("is too long")
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !strings.Contains(email, "@") {
+		return fmt.Errorf("must be a valid email address")
+	}
+	return nil
+}
+
+func hashCode(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}

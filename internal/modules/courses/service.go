@@ -1,0 +1,640 @@
+package courses
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jwaechter/atrium/internal/platform/audit"
+	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/authz"
+	"github.com/jwaechter/atrium/internal/platform/database"
+	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/idgen"
+	"github.com/jwaechter/atrium/internal/platform/module"
+)
+
+// Course roles.
+const (
+	CourseRoleTeacher = "teacher"
+	CourseRoleStudent = "student"
+)
+
+// Resource types.
+const (
+	ResourceTypePage = "page"
+	ResourceTypeURL  = "url"
+)
+
+// Sentinel errors.
+var (
+	ErrForbidden        = errors.New("courses: forbidden")
+	ErrCourseNotFound   = errors.New("courses: course not found")
+	ErrSectionNotFound  = errors.New("courses: section not found")
+	ErrResourceNotFound = errors.New("courses: resource not found")
+	ErrUserNotFound     = errors.New("courses: user not found")
+	ErrUserNotInOrg     = errors.New("courses: user is not a member of the organization")
+)
+
+// ValidationError carries per-field validation messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string { return "courses: validation failed" }
+
+// OrgMembership checks organization membership.
+type OrgMembership interface {
+	IsMember(ctx context.Context, orgID, userID string) (bool, error)
+}
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// Manifest returns the module manifest.
+func Manifest() module.Manifest {
+	return module.Manifest{
+		ID:           "courses",
+		Version:      "0.1.0",
+		Description:  "Courses, sections, enrolments and resources",
+		Dependencies: []string{"identity", "orgs", "audit"},
+	}
+}
+
+// Migrations returns this module's SQL migrations.
+func Migrations() []database.Migration {
+	sql, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		panic(fmt.Sprintf("courses: read migration: %v", err))
+	}
+	return []database.Migration{{
+		Module:  "courses",
+		Version: 1,
+		Name:    "init",
+		SQL:     string(sql),
+	}}
+}
+
+// Course is a course belonging to an organization.
+type Course struct {
+	ID        string `json:"id"`
+	OrgID     string `json:"org_id"`
+	Title     string `json:"title"`
+	Summary   string `json:"summary"`
+	CreatedBy string `json:"created_by"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// CourseSummary is a course plus the caller's relations to it.
+type CourseSummary struct {
+	Course
+	CanManage bool `json:"can_manage"`
+	Enrolled  bool `json:"enrolled"`
+}
+
+// Section is a course section.
+type Section struct {
+	ID        string `json:"id"`
+	CourseID  string `json:"course_id"`
+	Title     string `json:"title"`
+	Position  int    `json:"position"`
+	CreatedAt string `json:"created_at"`
+}
+
+// Resource is a learning resource inside a section.
+type Resource struct {
+	ID        string `json:"id"`
+	CourseID  string `json:"course_id"`
+	SectionID string `json:"section_id"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Content   string `json:"content,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Position  int    `json:"position"`
+	CreatedBy string `json:"created_by"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// Enrolment is a user's course membership with resolved user details.
+type Enrolment struct {
+	CourseID    string `json:"course_id"`
+	UserID      string `json:"user_id"`
+	Role        string `json:"role"`
+	CreatedAt   string `json:"created_at"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
+// Detail is a course with its content and, for managers, enrolments.
+type Detail struct {
+	Course
+	CanManage  bool        `json:"can_manage"`
+	Enrolled   bool        `json:"enrolled"`
+	Sections   []Section   `json:"sections"`
+	Resources  []Resource  `json:"resources"`
+	Enrolments []Enrolment `json:"enrolments,omitempty"`
+}
+
+// CreateCourseInput is the payload for creating a course.
+type CreateCourseInput struct {
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
+}
+
+// UpdateCourseInput is the payload for updating a course.
+type UpdateCourseInput struct {
+	Title   *string `json:"title"`
+	Summary *string `json:"summary"`
+}
+
+// CreateSectionInput is the payload for creating a section.
+type CreateSectionInput struct {
+	Title string `json:"title"`
+}
+
+// CreateResourceInput is the payload for creating a resource.
+type CreateResourceInput struct {
+	SectionID string `json:"section_id"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	URL       string `json:"url"`
+}
+
+// EnrolInput is the payload for enrolling a user by email.
+type EnrolInput struct {
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+// Service implements course operations and authorization.
+type Service struct {
+	db    *database.DB
+	repo  *repository
+	users directory.Users
+	orgs  OrgMembership
+	audit audit.Recorder
+	now   func() time.Time
+}
+
+// NewService returns a courses service.
+func NewService(db *database.DB, users directory.Users, orgs OrgMembership, recorder audit.Recorder) *Service {
+	if recorder == nil {
+		recorder = audit.NopRecorder{}
+	}
+	return &Service{
+		db:    db,
+		repo:  newRepository(db),
+		users: users,
+		orgs:  orgs,
+		audit: recorder,
+		now:   time.Now,
+	}
+}
+
+// List returns the courses visible to the caller.
+func (s *Service) List(ctx context.Context, p auth.Principal) ([]CourseSummary, error) {
+	staff := authz.Can(p.Role, authz.CapCoursesManage)
+	var rows []courseWithEnrolment
+	var err error
+	if staff {
+		rows, err = s.repo.ListCoursesByOrg(ctx, p.OrgID, p.UserID)
+	} else {
+		rows, err = s.repo.ListCoursesForUser(ctx, p.OrgID, p.UserID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CourseSummary, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, CourseSummary{
+			Course:    row.Course,
+			CanManage: staff || row.EnrolmentRole == CourseRoleTeacher,
+			Enrolled:  row.EnrolmentRole != "",
+		})
+	}
+	return out, nil
+}
+
+// Create creates a course with a default section.
+func (s *Service) Create(ctx context.Context, p auth.Principal, in CreateCourseInput) (Detail, error) {
+	if !authz.Can(p.Role, authz.CapCoursesCreate) {
+		return Detail{}, ErrForbidden
+	}
+	title := strings.TrimSpace(in.Title)
+	summary := strings.TrimSpace(in.Summary)
+	fields := map[string]string{}
+	validateCourseFields(title, summary, fields)
+	if len(fields) > 0 {
+		return Detail{}, &ValidationError{Fields: fields}
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	course := Course{
+		ID:        idgen.New(),
+		OrgID:     p.OrgID,
+		Title:     title,
+		Summary:   summary,
+		CreatedBy: p.UserID,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	section := Section{
+		ID:        idgen.New(),
+		CourseID:  course.ID,
+		Title:     "Introduction",
+		Position:  1,
+		CreatedAt: now,
+	}
+	if err := s.repo.CreateCourseWithSection(ctx, course, section); err != nil {
+		return Detail{}, err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "course.created", TargetType: "course", TargetID: course.ID,
+		Metadata: map[string]any{"title": course.Title},
+	})
+	return Detail{
+		Course:     course,
+		CanManage:  true,
+		Enrolled:   false,
+		Sections:   []Section{section},
+		Resources:  []Resource{},
+		Enrolments: []Enrolment{},
+	}, nil
+}
+
+// Get returns a course detail visible to the caller.
+func (s *Service) Get(ctx context.Context, p auth.Principal, courseID string) (Detail, error) {
+	course, err := s.getCourse(ctx, p, courseID)
+	if err != nil {
+		return Detail{}, err
+	}
+	manage, enrolled, err := s.access(ctx, p, course.ID)
+	if err != nil {
+		return Detail{}, err
+	}
+	if !manage && !enrolled {
+		return Detail{}, ErrForbidden
+	}
+	sections, err := s.repo.ListSections(ctx, course.ID)
+	if err != nil {
+		return Detail{}, err
+	}
+	resources, err := s.repo.ListResources(ctx, course.ID)
+	if err != nil {
+		return Detail{}, err
+	}
+	detail := Detail{
+		Course:    course,
+		CanManage: manage,
+		Enrolled:  enrolled,
+		Sections:  sections,
+		Resources: resources,
+	}
+	if manage {
+		enrolments, err := s.repo.ListEnrolments(ctx, course.ID)
+		if err != nil {
+			return Detail{}, err
+		}
+		detail.Enrolments = s.enrichEnrolments(ctx, enrolments)
+	}
+	return detail, nil
+}
+
+// Update updates a course.
+func (s *Service) Update(ctx context.Context, p auth.Principal, courseID string, in UpdateCourseInput) (Course, error) {
+	course, err := s.getCourse(ctx, p, courseID)
+	if err != nil {
+		return Course{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return Course{}, err
+	}
+	title := course.Title
+	summary := course.Summary
+	if in.Title != nil {
+		title = strings.TrimSpace(*in.Title)
+	}
+	if in.Summary != nil {
+		summary = strings.TrimSpace(*in.Summary)
+	}
+	fields := map[string]string{}
+	validateCourseFields(title, summary, fields)
+	if len(fields) > 0 {
+		return Course{}, &ValidationError{Fields: fields}
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	if err := s.repo.UpdateCourse(ctx, course.ID, title, summary, now); err != nil {
+		return Course{}, err
+	}
+	course.Title = title
+	course.Summary = summary
+	course.UpdatedAt = now
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "course.updated", TargetType: "course", TargetID: course.ID,
+		Metadata: map[string]any{"title": course.Title},
+	})
+	return course, nil
+}
+
+// Delete deletes a course and its content.
+func (s *Service) Delete(ctx context.Context, p auth.Principal, courseID string) error {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return err
+	}
+	if err := s.repo.DeleteCourse(ctx, courseID); err != nil {
+		return err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "course.deleted", TargetType: "course", TargetID: courseID,
+	})
+	return nil
+}
+
+// CreateSection adds a section to a course.
+func (s *Service) CreateSection(ctx context.Context, p auth.Principal, courseID string, in CreateSectionInput) (Section, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return Section{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return Section{}, err
+	}
+	title := strings.TrimSpace(in.Title)
+	fields := map[string]string{}
+	if n := utf8.RuneCountInString(title); n < 1 || n > 150 {
+		fields["title"] = "must be between 1 and 150 characters"
+	}
+	if len(fields) > 0 {
+		return Section{}, &ValidationError{Fields: fields}
+	}
+	section := Section{
+		ID:        idgen.New(),
+		CourseID:  courseID,
+		Title:     title,
+		CreatedAt: s.now().UTC().Format(time.RFC3339Nano),
+	}
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		pos, err := s.repo.NextSectionPosition(ctx, tx, courseID)
+		if err != nil {
+			return err
+		}
+		section.Position = pos
+		return s.repo.InsertSection(ctx, tx, section)
+	})
+	if err != nil {
+		return Section{}, err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "section.created", TargetType: "section", TargetID: section.ID,
+		Metadata: map[string]any{"course_id": courseID, "title": section.Title},
+	})
+	return section, nil
+}
+
+// AddResource adds a resource to a course section.
+func (s *Service) AddResource(ctx context.Context, p auth.Principal, courseID string, in CreateResourceInput) (Resource, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return Resource{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return Resource{}, err
+	}
+	if _, err := s.repo.GetSection(ctx, courseID, in.SectionID); err != nil {
+		return Resource{}, err
+	}
+	title := strings.TrimSpace(in.Title)
+	resourceType := strings.ToLower(strings.TrimSpace(in.Type))
+	fields := map[string]string{}
+	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
+		fields["title"] = "must be between 1 and 200 characters"
+	}
+	content := strings.TrimSpace(in.Content)
+	rawURL := strings.TrimSpace(in.URL)
+	switch resourceType {
+	case ResourceTypePage:
+		if content == "" {
+			fields["content"] = "is required for page resources"
+		} else if utf8.RuneCountInString(content) > 100000 {
+			fields["content"] = "must be at most 100000 characters"
+		}
+		rawURL = ""
+	case ResourceTypeURL:
+		if !validHTTPURL(rawURL) {
+			fields["url"] = "must be a valid http or https URL"
+		}
+		content = ""
+	default:
+		fields["type"] = "must be page or url"
+	}
+	if len(fields) > 0 {
+		return Resource{}, &ValidationError{Fields: fields}
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	resource := Resource{
+		ID:        idgen.New(),
+		CourseID:  courseID,
+		SectionID: in.SectionID,
+		Type:      resourceType,
+		Title:     title,
+		Content:   content,
+		URL:       rawURL,
+		CreatedBy: p.UserID,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
+		pos, err := s.repo.NextResourcePosition(ctx, tx, in.SectionID)
+		if err != nil {
+			return err
+		}
+		resource.Position = pos
+		return s.repo.InsertResource(ctx, tx, resource)
+	})
+	if err != nil {
+		return Resource{}, err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "resource.created", TargetType: "resource", TargetID: resource.ID,
+		Metadata: map[string]any{"course_id": courseID, "title": resource.Title, "type": resource.Type},
+	})
+	return resource, nil
+}
+
+// DeleteResource removes a resource from a course.
+func (s *Service) DeleteResource(ctx context.Context, p auth.Principal, courseID, resourceID string) error {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return err
+	}
+	if _, err := s.repo.GetResource(ctx, courseID, resourceID); err != nil {
+		return err
+	}
+	if err := s.repo.DeleteResource(ctx, courseID, resourceID); err != nil {
+		return err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "resource.deleted", TargetType: "resource", TargetID: resourceID,
+		Metadata: map[string]any{"course_id": courseID},
+	})
+	return nil
+}
+
+// Enrol enrols a user in a course by email.
+func (s *Service) Enrol(ctx context.Context, p auth.Principal, courseID string, in EnrolInput) (Enrolment, error) {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return Enrolment{}, err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return Enrolment{}, err
+	}
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	role := strings.ToLower(strings.TrimSpace(in.Role))
+	fields := map[string]string{}
+	if email == "" {
+		fields["email"] = "is required"
+	}
+	if role != CourseRoleTeacher && role != CourseRoleStudent {
+		fields["role"] = "must be teacher or student"
+	}
+	if len(fields) > 0 {
+		return Enrolment{}, &ValidationError{Fields: fields}
+	}
+	user, err := s.users.FindByEmail(ctx, email)
+	if errors.Is(err, directory.ErrUserNotFound) {
+		return Enrolment{}, ErrUserNotFound
+	}
+	if err != nil {
+		return Enrolment{}, err
+	}
+	member, err := s.orgs.IsMember(ctx, p.OrgID, user.ID)
+	if err != nil {
+		return Enrolment{}, err
+	}
+	if !member {
+		return Enrolment{}, ErrUserNotInOrg
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	if err := s.repo.UpsertEnrolment(ctx, Enrolment{
+		CourseID: courseID, UserID: user.ID, Role: role, CreatedAt: now,
+	}); err != nil {
+		return Enrolment{}, err
+	}
+	enrolment, found, err := s.repo.GetEnrolment(ctx, courseID, user.ID)
+	if err != nil {
+		return Enrolment{}, err
+	}
+	if !found {
+		return Enrolment{}, fmt.Errorf("courses: enrolment disappeared after upsert")
+	}
+	enrolment.Email = user.Email
+	enrolment.DisplayName = user.DisplayName
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "enrolment.created", TargetType: "enrolment", TargetID: user.ID,
+		Metadata: map[string]any{"course_id": courseID, "role": role},
+	})
+	return enrolment, nil
+}
+
+// Unenrol removes a user's membership from a course.
+func (s *Service) Unenrol(ctx context.Context, p auth.Principal, courseID, userID string) error {
+	if _, err := s.getCourse(ctx, p, courseID); err != nil {
+		return err
+	}
+	if err := s.requireManage(ctx, p, courseID); err != nil {
+		return err
+	}
+	if err := s.repo.DeleteEnrolment(ctx, courseID, userID); err != nil {
+		return err
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		OrgID: p.OrgID, ActorID: p.UserID, Action: "enrolment.deleted", TargetType: "enrolment", TargetID: userID,
+		Metadata: map[string]any{"course_id": courseID},
+	})
+	return nil
+}
+
+func (s *Service) getCourse(ctx context.Context, p auth.Principal, courseID string) (Course, error) {
+	course, err := s.repo.GetCourse(ctx, courseID)
+	if err != nil {
+		return Course{}, err
+	}
+	if course.OrgID != p.OrgID {
+		return Course{}, ErrCourseNotFound
+	}
+	return course, nil
+}
+
+func (s *Service) access(ctx context.Context, p auth.Principal, courseID string) (manage, enrolled bool, err error) {
+	manage = authz.Can(p.Role, authz.CapCoursesManage)
+	enrolment, found, err := s.repo.GetEnrolment(ctx, courseID, p.UserID)
+	if err != nil {
+		return false, false, err
+	}
+	if found {
+		enrolled = true
+		if enrolment.Role == CourseRoleTeacher {
+			manage = true
+		}
+	}
+	return manage, enrolled, nil
+}
+
+func (s *Service) requireManage(ctx context.Context, p auth.Principal, courseID string) error {
+	manage, _, err := s.access(ctx, p, courseID)
+	if err != nil {
+		return err
+	}
+	if !manage {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) enrichEnrolments(ctx context.Context, enrolments []Enrolment) []Enrolment {
+	ids := make([]string, 0, len(enrolments))
+	for _, e := range enrolments {
+		ids = append(ids, e.UserID)
+	}
+	users, err := s.users.ByIDs(ctx, ids)
+	if err == nil {
+		for i := range enrolments {
+			if ref, ok := users[enrolments[i].UserID]; ok {
+				enrolments[i].Email = ref.Email
+				enrolments[i].DisplayName = ref.DisplayName
+			}
+		}
+	}
+	return enrolments
+}
+
+func validateCourseFields(title, summary string, fields map[string]string) {
+	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
+		fields["title"] = "must be between 1 and 200 characters"
+	}
+	if utf8.RuneCountInString(summary) > 2000 {
+		fields["summary"] = "must be at most 2000 characters"
+	}
+}
+
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return u.Host != ""
+}

@@ -1,0 +1,94 @@
+{
+  "app": {
+    "name": "Atrium",
+    "tagline": "A lightweight learning space"
+  },
+  "nav": {
+    "courses": "Courses",
+    "logout": "Sign out",
+    "language": "Language"
+  },
+  "common": {
+    "loading": "Loading…",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "error": "Something went wrong"
+  },
+  "roles": {
+    "owner": "Owner",
+    "teacher": "Teacher",
+    "student": "Student"
+  },
+  "auth": {
+    "welcome": "Welcome to Atrium",
+    "loginTab": "Sign in",
+    "registerTab": "Create account",
+    "email": "Email",
+    "password": "Password",
+    "displayName": "Display name",
+    "loginSubmit": "Sign in",
+    "registerSubmit": "Create account",
+    "registerHint": "The first account becomes the organization owner."
+  },
+  "dashboard": {
+    "title": "Courses",
+    "subtitle": "Courses in your organization",
+    "createTitle": "Create a course",
+    "titleLabel": "Course title",
+    "summaryLabel": "Summary",
+    "create": "Create course",
+    "empty": "No courses yet.",
+    "emptyStudent": "You are not enrolled in any course yet.",
+    "enrolled": "Enrolled",
+    "managing": "You manage this course"
+  },
+  "course": {
+    "back": "Back to courses",
+    "sections": "Sections",
+    "addSection": "Add section",
+    "sectionTitle": "Section title",
+    "add": "Add",
+    "resources": "Resources",
+    "noResources": "No resources in this section.",
+    "addResource": "Add resource",
+    "resourceType": "Type",
+    "typePage": "Page",
+    "typeURL": "Link",
+    "resourceTitle": "Title",
+    "content": "Content",
+    "url": "URL",
+    "createResource": "Add resource",
+    "deleteResource": "Delete resource",
+    "enrol": "Enrol a user",
+    "enrolEmail": "Email",
+    "enrolRole": "Role",
+    "enrolSubmit": "Enrol",
+    "members": "Members",
+    "remove": "Remove",
+    "deleteCourse": "Delete course",
+    "deleteConfirm": "Delete this course and all its content?",
+    "noMembers": "No members yet.",
+    "emptySections": "No sections yet.",
+    "editTitle": "Course title",
+    "editSummary": "Summary",
+    "save": "Save changes",
+    "edit": "Edit course"
+  },
+  "errors": {
+    "auth_invalid_credentials": "Invalid email or password.",
+    "auth_email_taken": "This email is already registered.",
+    "auth_required": "Please sign in.",
+    "auth_invalid_session": "Your session has expired. Please sign in again.",
+    "validation_error": "Please check the highlighted fields.",
+    "forbidden": "You are not allowed to do this.",
+    "csrf_invalid": "Session security token expired. Reload the page.",
+    "course_not_found": "Course not found.",
+    "user_not_found": "No user with this email.",
+    "not_found": "Not found.",
+    "internal_error": "Internal server error.",
+    "network_error": "Cannot reach the server.",
+    "payload_too_large": "The request is too large.",
+    "invalid_json": "Invalid request."
+  }
+}

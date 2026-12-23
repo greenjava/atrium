@@ -1,0 +1,266 @@
+// Package app wires platform infrastructure and feature modules together.
+package app
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jwaechter/atrium/internal/modules/audit"
+	"github.com/jwaechter/atrium/internal/modules/courses"
+	"github.com/jwaechter/atrium/internal/modules/identity"
+	"github.com/jwaechter/atrium/internal/modules/orgs"
+	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
+	platformaudit "github.com/jwaechter/atrium/internal/platform/audit"
+	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/config"
+	"github.com/jwaechter/atrium/internal/platform/database"
+	"github.com/jwaechter/atrium/internal/platform/directory"
+	"github.com/jwaechter/atrium/internal/platform/httpapi"
+	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/plugin"
+	"github.com/jwaechter/atrium/internal/platform/version"
+	"github.com/jwaechter/atrium/web"
+)
+
+// App holds the wired application.
+type App struct {
+	Handler       http.Handler
+	DB            *database.DB
+	Registry      *module.Registry
+	cfg           config.Config
+	logger        *slog.Logger
+	identitySvc   *identity.Service
+	orgsSvc       *orgs.Service
+	coursesSvc    *courses.Service
+	auditSvc      *audit.Service
+	pluginRuntime *plugin.Runtime
+}
+
+// New opens the database, applies migrations and builds the HTTP handler.
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	db, err := database.Open(ctx, cfg.DBDriver, cfg.DBDSN)
+	if err != nil {
+		return nil, err
+	}
+
+	registry := module.NewRegistry()
+	for _, manifest := range []module.Manifest{
+		orgs.Manifest(),
+		identity.Manifest(),
+		audit.Manifest(),
+		courses.Manifest(),
+		pluginsmod.Manifest(),
+	} {
+		if err := registry.Register(manifest); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+	if err := registry.Validate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	migrations := make([]database.Migration, 0, 4)
+	migrations = append(migrations, orgs.Migrations()...)
+	migrations = append(migrations, identity.Migrations()...)
+	migrations = append(migrations, audit.Migrations()...)
+	migrations = append(migrations, courses.Migrations()...)
+	if err := database.Migrate(ctx, db, migrations); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	pluginRuntime, err := plugin.Load(ctx, plugin.Options{
+		Dir:     cfg.PluginsDir,
+		DataDir: cfg.PluginDataDir,
+		Timeout: cfg.PluginTimeout,
+		Logger:  logger,
+	})
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	orgsSvc := orgs.NewService(db)
+	auditSvc := audit.NewService(db)
+	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
+	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder)
+	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder)
+
+	a := &App{
+		DB:            db,
+		Registry:      registry,
+		cfg:           cfg,
+		logger:        logger,
+		identitySvc:   identitySvc,
+		orgsSvc:       orgsSvc,
+		coursesSvc:    coursesSvc,
+		auditSvc:      auditSvc,
+		pluginRuntime: pluginRuntime,
+	}
+
+	identityHandler := identity.NewHandler(identitySvc, cfg.SessionTTL, cfg.CookieSecure)
+	coursesHandler := courses.NewHandler(coursesSvc)
+	auditHandler := audit.NewHandler(auditSvc)
+	pluginsHandler := pluginsmod.NewHandler(pluginRuntime)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.health)
+	mux.HandleFunc("GET /api/v1/meta", a.meta)
+	identityHandler.RegisterPublicRoutes(mux)
+	identityHandler.RegisterProtectedRoutes(mux, a.requireAuth)
+	coursesHandler.RegisterRoutes(mux, a.requireAuth)
+	auditHandler.RegisterRoutes(mux, a.requireAuth)
+	pluginsHandler.RegisterRoutes(mux, a.requireAuth)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		httpapi.NotFound(w, "not_found", "Endpoint not found")
+	})
+	mux.Handle("/", web.Handler())
+
+	a.Handler = httpapi.Chain(mux,
+		httpapi.RequestID,
+		httpapi.Logging(logger),
+		httpapi.Recoverer(logger),
+		httpapi.SecurityHeaders,
+	)
+	return a, nil
+}
+
+// Close releases plugins and database resources held by the app.
+func (a *App) Close() error {
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pluginErr := a.pluginRuntime.Close(closeCtx)
+	dbErr := a.DB.Close()
+	if pluginErr != nil {
+		return pluginErr
+	}
+	return dbErr
+}
+
+type eventRecorder struct {
+	audit   platformaudit.Recorder
+	plugins *plugin.Runtime
+	logger  *slog.Logger
+}
+
+// Record persists the audit event and forwards it to subscribed plugins.
+// Plugin failures are logged and never fail the originating action.
+func (r *eventRecorder) Record(ctx context.Context, event platformaudit.Event) error {
+	err := r.audit.Record(ctx, event)
+	if pluginErr := r.plugins.DispatchEvent(ctx, event); pluginErr != nil {
+		r.logger.Warn("plugin event dispatch failed", "action", event.Action, "error", pluginErr)
+	}
+	return err
+}
+
+// CreateAdmin creates an account if needed and makes it an organization owner.
+func (a *App) CreateAdmin(ctx context.Context, email, password, displayName string) error {
+	ref, err := a.identitySvc.FindByEmail(ctx, email)
+	if err != nil {
+		if !errors.Is(err, directory.ErrUserNotFound) {
+			return err
+		}
+		session, regErr := a.identitySvc.Register(ctx, identity.RegisterInput{
+			Email: email, Password: password, DisplayName: displayName,
+		})
+		if regErr != nil {
+			if !errors.Is(regErr, identity.ErrEmailTaken) {
+				return regErr
+			}
+			ref, err = a.identitySvc.FindByEmail(ctx, email)
+			if err != nil {
+				return err
+			}
+		} else {
+			ref = directory.UserRef{
+				ID:          session.User.ID,
+				Email:       session.User.Email,
+				DisplayName: session.User.DisplayName,
+			}
+		}
+	}
+	return a.orgsSvc.EnsureOwner(ctx, ref.ID)
+}
+
+func (a *App) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := a.DB.PingContext(ctx); err != nil {
+		httpapi.WriteError(w, http.StatusServiceUnavailable, "unavailable", "Database unavailable", nil)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"version": version.Version,
+	})
+}
+
+func (a *App) meta(w http.ResponseWriter, r *http.Request) {
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"name":    "Atrium",
+		"version": version.Version,
+		"modules": a.Registry.All(),
+	})
+}
+
+func (a *App) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(identity.SessionCookieName)
+		if err != nil || cookie.Value == "" {
+			httpapi.Unauthorized(w, "auth.required", "Authentication required")
+			return
+		}
+		session, err := a.identitySvc.Authenticate(r.Context(), cookie.Value)
+		if err != nil {
+			httpapi.Unauthorized(w, "auth.invalid_session", "Session is invalid or expired")
+			return
+		}
+		membership, err := a.orgsSvc.MembershipForUser(r.Context(), session.User.ID)
+		if err != nil {
+			httpapi.Unauthorized(w, "auth.invalid_session", "Session is invalid or expired")
+			return
+		}
+		principal := auth.Principal{
+			UserID:      session.User.ID,
+			OrgID:       membership.OrgID,
+			Email:       session.User.Email,
+			DisplayName: session.User.DisplayName,
+			Role:        membership.Role,
+			CSRFToken:   session.CSRFToken,
+		}
+		if isMutating(r.Method) && !validCSRF(r, principal.CSRFToken) {
+			httpapi.Forbidden(w, "csrf.invalid", "Missing or invalid CSRF token")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(auth.With(r.Context(), principal)))
+	})
+}
+
+func isMutating(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	default:
+		return true
+	}
+}
+
+func validCSRF(r *http.Request, expected string) bool {
+	provided := r.Header.Get("X-CSRF-Token")
+	if provided == "" || expected == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}

@@ -1,0 +1,16 @@
+{
+  "id": "course-journal",
+  "name": "Course Journal",
+  "description": "Records course and user events in plugin-owned storage and exposes a summary action.",
+  "version": "0.1.0",
+  "api_version": 1,
+  "entrypoint": "plugin.wasm",
+  "capabilities": ["events", "storage"],
+  "events": ["course.created", "course.deleted", "user.registered"],
+  "actions": [
+    {
+      "name": "summary",
+      "description": "Return the recorded events (most recent last)."
+    }
+  ]
+}

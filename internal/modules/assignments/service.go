@@ -904,3 +904,41 @@ func (s *Service) UpcomingDeadlines(ctx context.Context, from, to time.Time) ([]
 	}
 	return out, nil
 }
+
+// CourseProgress reports assignment submission counts per student.
+type CourseProgress struct {
+	Total     int
+	Submitted map[string]int
+}
+
+// CourseProgress returns the number of assignments and submissions per user.
+func (s *Service) CourseProgress(ctx context.Context, courseID string) (CourseProgress, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT COUNT(*) FROM assignments WHERE course_id = ?`), courseID).Scan(&total); err != nil {
+		return CourseProgress{}, fmt.Errorf("assignments: count assignments: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT sub.user_id, COUNT(DISTINCT sub.assignment_id)
+		 FROM assignment_submissions sub
+		 JOIN assignments a ON a.id = sub.assignment_id
+		 WHERE a.course_id = ?
+		 GROUP BY sub.user_id`), courseID)
+	if err != nil {
+		return CourseProgress{}, fmt.Errorf("assignments: submission progress: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	progress := CourseProgress{Total: total, Submitted: map[string]int{}}
+	for rows.Next() {
+		var userID string
+		var count int
+		if err := rows.Scan(&userID, &count); err != nil {
+			return CourseProgress{}, fmt.Errorf("assignments: scan submission progress: %w", err)
+		}
+		progress.Submitted[userID] = count
+	}
+	if err := rows.Err(); err != nil {
+		return CourseProgress{}, fmt.Errorf("assignments: iterate submission progress: %w", err)
+	}
+	return progress, nil
+}

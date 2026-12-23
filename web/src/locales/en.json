@@ -496,5 +496,27 @@
     "empty": "No files yet.",
     "download": "Download",
     "deleteConfirm": "Delete this file?"
+  },
+  "completion": {
+    "open": "Completion",
+    "title": "Course completion",
+    "settings": "Completion criteria",
+    "enabled": "Track course completion for students",
+    "requireAssignments": "Require all assignments to be submitted",
+    "requireQuizzes": "Require all quizzes to be passed",
+    "minGrade": "Minimum grade (%)",
+    "completed": "Completed",
+    "inProgress": "In progress",
+    "disabled": "Completion tracking is not enabled for this course.",
+    "completedAt": "Completed on {date}",
+    "completedAtLabel": "Completed",
+    "students": "Students",
+    "completedCount": "Completed",
+    "noStudents": "No enrolled students.",
+    "student": "Student",
+    "status": "Status",
+    "assignments": "Assignments",
+    "quizzes": "Quizzes",
+    "grade": "Grade"
   }
 }

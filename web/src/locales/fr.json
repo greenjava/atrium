@@ -496,5 +496,27 @@
     "empty": "Aucun fichier pour le moment.",
     "download": "Télécharger",
     "deleteConfirm": "Supprimer ce fichier ?"
+  },
+  "completion": {
+    "open": "Achèvement",
+    "title": "Achèvement du cours",
+    "settings": "Critères d’achèvement",
+    "enabled": "Suivre l’achèvement du cours pour les étudiants",
+    "requireAssignments": "Exiger la remise de tous les devoirs",
+    "requireQuizzes": "Exiger la réussite de tous les quiz",
+    "minGrade": "Note minimale (%)",
+    "completed": "Terminé",
+    "inProgress": "En cours",
+    "disabled": "Le suivi d’achèvement n’est pas activé pour ce cours.",
+    "completedAt": "Terminé le {date}",
+    "completedAtLabel": "Terminé le",
+    "students": "Étudiants",
+    "completedCount": "Terminés",
+    "noStudents": "Aucun étudiant inscrit.",
+    "student": "Étudiant",
+    "status": "Statut",
+    "assignments": "Devoirs",
+    "quizzes": "Quiz",
+    "grade": "Note"
   }
 }

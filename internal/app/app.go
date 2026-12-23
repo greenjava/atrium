@@ -14,6 +14,7 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/audit"
 	backupmod "github.com/jwaechter/atrium/internal/modules/backup"
 	"github.com/jwaechter/atrium/internal/modules/calendar"
+	"github.com/jwaechter/atrium/internal/modules/completion"
 	"github.com/jwaechter/atrium/internal/modules/courses"
 	"github.com/jwaechter/atrium/internal/modules/files"
 	"github.com/jwaechter/atrium/internal/modules/forums"
@@ -117,6 +118,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		lti.Manifest(),
 		notifications.Manifest(),
 		files.Manifest(),
+		completion.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -146,6 +148,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, lti.Migrations()...)
 	migrations = append(migrations, notifications.Migrations()...)
 	migrations = append(migrations, files.Migrations()...)
+	migrations = append(migrations, completion.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -236,6 +239,9 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	assignmentsSvc.SetNotifier(notifier)
 	quizzesSvc.SetNotifier(notifier)
 	forumsSvc.SetNotifier(notifier)
+	completionSvc := completion.NewService(db, coursesSvc, courseCompletionSource{
+		courses: coursesSvc, assignments: assignmentsSvc, quizzes: quizzesSvc, gradebook: gradebookSvc,
+	}, recorder, notifier)
 
 	a := &App{
 		DB:               db,
@@ -284,6 +290,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	ltiHandler := lti.NewHandler(ltiSvc)
 	notificationsHandler := notifications.NewHandler(notificationsSvc)
 	filesHandler := files.NewHandler(filesSvc)
+	completionHandler := completion.NewHandler(completionSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -316,6 +323,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	ltiHandler.RegisterRoutes(mux, a.requireAuth)
 	notificationsHandler.RegisterRoutes(mux, a.requireAuth)
 	filesHandler.RegisterRoutes(mux, a.requireAuth)
+	completionHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

@@ -460,3 +460,71 @@ func (s *Service) UpcomingDeadlines(ctx context.Context, from, to time.Time) ([]
 	}
 	return out, nil
 }
+
+// CourseProgress reports quiz attempt and pass counts per student.
+type CourseProgress struct {
+	Total     int
+	Attempted map[string]int
+	Passed    map[string]int
+}
+
+// CourseProgress returns quiz attempt/pass counts per user for a course.
+func (s *Service) CourseProgress(ctx context.Context, courseID string) (CourseProgress, error) {
+	type quizInfo struct {
+		id        string
+		passScore int
+	}
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT id, pass_score FROM quizzes WHERE course_id = ?`), courseID)
+	if err != nil {
+		return CourseProgress{}, fmt.Errorf("quizzes: list progress quizzes: %w", err)
+	}
+	quizzes := make([]quizInfo, 0)
+	for rows.Next() {
+		var q quizInfo
+		if err := rows.Scan(&q.id, &q.passScore); err != nil {
+			_ = rows.Close()
+			return CourseProgress{}, fmt.Errorf("quizzes: scan progress quiz: %w", err)
+		}
+		quizzes = append(quizzes, q)
+	}
+	if err := rows.Close(); err != nil {
+		return CourseProgress{}, fmt.Errorf("quizzes: close progress quizzes: %w", err)
+	}
+	// Best score per quiz and user.
+	scoreRows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT a.quiz_id, a.user_id, MAX(a.score)
+		 FROM quiz_attempts a
+		 JOIN quizzes q ON q.id = a.quiz_id
+		 WHERE q.course_id = ?
+		 GROUP BY a.quiz_id, a.user_id`), courseID)
+	if err != nil {
+		return CourseProgress{}, fmt.Errorf("quizzes: best attempt progress: %w", err)
+	}
+	best := map[string]map[string]int{}
+	for scoreRows.Next() {
+		var quizID, userID string
+		var score int
+		if err := scoreRows.Scan(&quizID, &userID, &score); err != nil {
+			_ = scoreRows.Close()
+			return CourseProgress{}, fmt.Errorf("quizzes: scan best progress: %w", err)
+		}
+		if _, ok := best[quizID]; !ok {
+			best[quizID] = map[string]int{}
+		}
+		best[quizID][userID] = score
+	}
+	if err := scoreRows.Close(); err != nil {
+		return CourseProgress{}, fmt.Errorf("quizzes: close best progress: %w", err)
+	}
+	progress := CourseProgress{Total: len(quizzes), Attempted: map[string]int{}, Passed: map[string]int{}}
+	for _, quiz := range quizzes {
+		for userID, score := range best[quiz.id] {
+			progress.Attempted[userID]++
+			if quiz.passScore == 0 || score >= quiz.passScore {
+				progress.Passed[userID]++
+			}
+		}
+	}
+	return progress, nil
+}

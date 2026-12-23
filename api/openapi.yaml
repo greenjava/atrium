@@ -1291,6 +1291,63 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /courses/{courseId}/completion:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get course completion report (all students for managers, own row for students)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Completion report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletionReport'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/completion/settings:
+    parameters:
+      - $ref: '#/components/parameters/CourseID'
+    get:
+      summary: Get course completion settings (course manager)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletionSettings'
+        '403':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Update course completion settings (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompletionSettings'
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletionSettings'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /courses/{courseId}/files:
     parameters:
       - $ref: '#/components/parameters/CourseID'
@@ -4352,6 +4409,69 @@ components:
                 type: number
               passed:
                 type: integer
+    CompletionSettings:
+      type: object
+      required: [enabled, require_assignments, require_quizzes, min_grade_percent]
+      properties:
+        enabled:
+          type: boolean
+        require_assignments:
+          type: boolean
+        require_quizzes:
+          type: boolean
+        min_grade_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+    StudentCompletion:
+      type: object
+      required: [user_id, email, display_name, assignments_submitted, assignment_total,
+        quizzes_attempted, quizzes_passed, quiz_total, grade_percentage, meets_criteria, complete]
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        display_name:
+          type: string
+        assignments_submitted:
+          type: integer
+        assignment_total:
+          type: integer
+        quizzes_attempted:
+          type: integer
+        quizzes_passed:
+          type: integer
+        quiz_total:
+          type: integer
+        grade_percentage:
+          type: number
+        meets_criteria:
+          type: boolean
+        complete:
+          type: boolean
+        completed_at:
+          type: string
+    CompletionReport:
+      type: object
+      required: [course_id, course_title, enabled, settings, student_count, completed_count, students]
+      properties:
+        course_id:
+          type: string
+        course_title:
+          type: string
+        enabled:
+          type: boolean
+        settings:
+          $ref: '#/components/schemas/CompletionSettings'
+        student_count:
+          type: integer
+        completed_count:
+          type: integer
+        students:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentCompletion'
     CourseFile:
       type: object
       required: [id, course_id, title, file_name, mime_type, file_size, description, uploaded_by, created_at, can_manage]

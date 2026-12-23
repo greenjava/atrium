@@ -23,6 +23,8 @@ The first milestone implements the core platform:
 - LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint and launch UI;
 - in-app notifications with unread badge, email delivery preferences, course activity
   notifications and hourly due-date reminders with deduplication;
+- course completion criteria (assignments, quizzes, minimum grade) with progress
+  tracking, persistent completion timestamps and completion notifications;
 - versioned backups of the database and stored files, owner backup download and
   safe CLI restore with automatic pre-restore snapshot;
 - persistent background jobs with schedules, retries, recovery and automatic backups;
@@ -298,6 +300,7 @@ internal/modules
   scorm               SCORM package import, serving and tracking
   lti                 LTI 1.3 tool registrations and launches
   notifications       in-app notifications, email preferences and reminders
+  completion          course completion criteria and student progress
   jobs                persistent background jobs and schedules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
@@ -375,6 +378,9 @@ risk; they do not replace code review for security and business logic.
   unload. Only the `events` and `storage` capabilities exist in API v1.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- Course completion criteria cover all assignments submitted, all quizzes
+  passed and a minimum grade percentage; manual overrides, per-resource
+  completion and completion certificates are not implemented yet.
 - General course files accept common documents, images, archives and
   audio/video up to 25 MiB, up to 200 files per course; they are served as
   authenticated attachments and included in instance backups.
@@ -408,8 +414,7 @@ risk; they do not replace code review for security and business logic.
 ## Roadmap
 
 Near term: LTI 1.3 Deep Linking/AGS/NRPS, richer SCORM sequencing, question
-attachments, group-restricted activities/groupings, course completion, SAML
-and SCIM.
+attachments, group-restricted activities/groupings, SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

@@ -338,7 +338,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications", "files", "completion"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -2663,6 +2663,123 @@ func TestCourseFilesFlow(t *testing.T) {
 	expectStatus(t, audit, http.StatusOK)
 	if !strings.Contains(string(audit.raw), "file.uploaded") || !strings.Contains(string(audit.raw), "file.deleted") {
 		t.Fatalf("missing file audit events: %s", audit.raw)
+	}
+}
+
+func TestCourseCompletionFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Completion Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobID, _ := bob.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	report := alice.get("/api/v1/courses/" + courseID + "/completion")
+	expectStatus(t, report, http.StatusOK)
+	if report.data["enabled"] != false {
+		t.Fatalf("completion should be disabled by default: %s", report.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/courses/"+courseID+"/completion/settings"), http.StatusForbidden)
+	expectStatus(t, bob.put("/api/v1/courses/"+courseID+"/completion/settings", map[string]any{
+		"enabled": true, "require_assignments": true, "require_quizzes": true, "min_grade_percent": 60,
+	}), http.StatusForbidden)
+	expectStatus(t, alice.put("/api/v1/courses/"+courseID+"/completion/settings", map[string]any{
+		"enabled": true, "require_assignments": true, "require_quizzes": true, "min_grade_percent": 101,
+	}), http.StatusBadRequest)
+	settings := alice.put("/api/v1/courses/"+courseID+"/completion/settings", map[string]any{
+		"enabled": true, "require_assignments": true, "require_quizzes": true, "min_grade_percent": 60,
+	})
+	expectStatus(t, settings, http.StatusOK)
+	if settings.data["enabled"] != true || settings.data["min_grade_percent"] != float64(60) {
+		t.Fatalf("unexpected settings: %s", settings.raw)
+	}
+
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Lab", "max_score": 20})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	question := alice.post("/api/v1/courses/"+courseID+"/questions", map[string]any{
+		"prompt": "2+2", "points": 10,
+		"options": []map[string]any{
+			{"text": "4", "is_correct": true}, {"text": "5", "is_correct": false},
+		},
+	})
+	expectStatus(t, question, http.StatusCreated)
+	questionID, _ := question.data["id"].(string)
+	correctID := question.data["options"].([]any)[0].(map[string]any)["id"].(string)
+	quiz := alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{
+		"title": "Quiz", "pass_score": 5,
+	})
+	expectStatus(t, quiz, http.StatusCreated)
+	quizID, _ := quiz.data["id"].(string)
+	expectStatus(t, alice.put("/api/v1/quizzes/"+quizID+"/questions", map[string]any{"question_ids": []string{questionID}}), http.StatusOK)
+
+	incomplete := alice.get("/api/v1/courses/" + courseID + "/completion")
+	expectStatus(t, incomplete, http.StatusOK)
+	if incomplete.data["completed_count"] != float64(0) {
+		t.Fatalf("student should be incomplete initially: %s", incomplete.raw)
+	}
+	expectStatus(t, bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "ok"}), http.StatusOK)
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{"grade": 15, "feedback": ""}), http.StatusOK)
+	expectStatus(t, bob.post("/api/v1/quizzes/"+quizID+"/attempts", map[string]any{
+		"answers": map[string]any{questionID: []string{correctID}},
+	}), http.StatusCreated)
+	// Quiz is passed, assignment submitted, but grade is auto-calculated only when gradebook includes items; grade should be 25/30 >= 60%.
+	complete := alice.get("/api/v1/courses/" + courseID + "/completion")
+	expectStatus(t, complete, http.StatusOK)
+	if complete.data["completed_count"] != float64(1) {
+		t.Fatalf("student should be complete: %s", complete.raw)
+	}
+	students := complete.data["students"].([]any)
+	row := students[0].(map[string]any)
+	if row["complete"] != true || row["completed_at"] == "" || row["assignments_submitted"] != float64(1) ||
+		row["quizzes_passed"] != float64(1) || row["grade_percentage"] != float64(83.33) {
+		t.Fatalf("unexpected completion row: %s", complete.raw)
+	}
+	own := bob.get("/api/v1/courses/" + courseID + "/completion")
+	expectStatus(t, own, http.StatusOK)
+	if len(own.data["students"].([]any)) != 1 || own.data["students"].([]any)[0].(map[string]any)["complete"] != true {
+		t.Fatalf("unexpected student completion view: %s", own.raw)
+	}
+	// The student received a single course.completed notification, not one per read.
+	notes := bob.get("/api/v1/notifications?limit=100")
+	expectStatus(t, notes, http.StatusOK)
+	completedNotifications := 0
+	for _, raw := range notes.data["notifications"].([]any) {
+		if raw.(map[string]any)["type"] == "course.completed" {
+			completedNotifications++
+		}
+	}
+	if completedNotifications != 1 {
+		t.Fatalf("expected one course.completed notification, got %d: %s", completedNotifications, notes.raw)
+	}
+	expectStatus(t, alice.get("/api/v1/courses/"+courseID+"/completion"), http.StatusOK)
+	// Completion persists even if the bar is raised.
+	expectStatus(t, alice.put("/api/v1/courses/"+courseID+"/completion/settings", map[string]any{
+		"enabled": true, "require_assignments": true, "require_quizzes": true, "min_grade_percent": 100,
+	}), http.StatusOK)
+	persisted := alice.get("/api/v1/courses/" + courseID + "/completion")
+	expectStatus(t, persisted, http.StatusOK)
+	if persisted.data["students"].([]any)[0].(map[string]any)["complete"] != true {
+		t.Fatalf("completion should persist: %s", persisted.raw)
+	}
+	audit := alice.get("/api/v1/audit/events?limit=100")
+	if !strings.Contains(string(audit.raw), "course.completion.settings.updated") {
+		t.Fatalf("missing completion audit event: %s", audit.raw)
 	}
 }
 

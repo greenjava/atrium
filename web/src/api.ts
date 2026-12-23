@@ -457,6 +457,38 @@ export interface CalendarEvent {
   editable: boolean;
 }
 
+export interface CompletionSettings {
+  enabled: boolean;
+  require_assignments: boolean;
+  require_quizzes: boolean;
+  min_grade_percent: number;
+}
+
+export interface StudentCompletion {
+  user_id: string;
+  email: string;
+  display_name: string;
+  assignments_submitted: number;
+  assignment_total: number;
+  quizzes_attempted: number;
+  quizzes_passed: number;
+  quiz_total: number;
+  grade_percentage: number;
+  meets_criteria: boolean;
+  complete: boolean;
+  completed_at?: string;
+}
+
+export interface CompletionReport {
+  course_id: string;
+  course_title: string;
+  enabled: boolean;
+  settings: CompletionSettings;
+  student_count: number;
+  completed_count: number;
+  students: StudentCompletion[];
+}
+
 export interface CourseFile {
   id: string;
   course_id: string;
@@ -936,6 +968,14 @@ export const api = {
     }),
   getCourseReport: (courseId: string) => request<CourseReport>(`/courses/${courseId}/report`),
   courseReportCsvUrl: (courseId: string) => `/api/v1/courses/${courseId}/report.csv`,
+  getCompletion: (courseId: string) => request<CompletionReport>(`/courses/${courseId}/completion`),
+  getCompletionSettings: (courseId: string) =>
+    request<CompletionSettings>(`/courses/${courseId}/completion/settings`),
+  updateCompletionSettings: (courseId: string, input: CompletionSettings) =>
+    request<CompletionSettings>(`/courses/${courseId}/completion/settings`, {
+      method: 'PUT',
+      body: input,
+    }),
   listCourseFiles: (courseId: string) =>
     request<{ files: CourseFile[] }>(`/courses/${courseId}/files`),
   uploadCourseFile: async (

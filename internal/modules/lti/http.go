@@ -43,6 +43,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.HandleFunc("GET /api/v1/lti/nrps/memberships", h.memberships)
 	mux.HandleFunc("GET /api/v1/lti/ags/lineitems", h.lineItems)
 	mux.HandleFunc("POST /api/v1/lti/ags/lineitems/{lineItemID}/scores", h.submitScore)
+	mux.HandleFunc("POST /api/v1/lti/deep-link/return", h.deepLinkReturn)
+	mux.Handle("GET /api/v1/lti/tools/{id}/deep-link", mw(http.HandlerFunc(h.startDeepLink)))
+	mux.Handle("GET /api/v1/courses/{courseId}/lti/deep-links", mw(http.HandlerFunc(h.deepLinks)))
+	mux.Handle("GET /api/v1/lti/deep-links/{id}/launch", mw(http.HandlerFunc(h.launchDeepLink)))
 	mux.Handle("GET /api/v1/admin/lti-tools", mw(http.HandlerFunc(h.listAdmin)))
 	mux.Handle("POST /api/v1/admin/lti-tools", mw(http.HandlerFunc(h.create)))
 	mux.Handle("DELETE /api/v1/admin/lti-tools/{id}", mw(http.HandlerFunc(h.delete)))
@@ -154,6 +158,62 @@ func writeOAuthError(w http.ResponseWriter, oauthErr *OAuthError) {
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"error": oauthErr.Code, "error_description": oauthErr.Description,
 	})
+}
+
+func (h *Handler) startDeepLink(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	target, err := h.svc.StartDeepLink(r.Context(), p, r.PathValue("id"), r.URL.Query().Get("course_id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound) //nolint:gosec // URL is built from a validated registered tool URL
+}
+
+func (h *Handler) deepLinks(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.svc.DeepLinks(r.Context(), p, r.PathValue("courseId"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"deep_links": items})
+}
+
+func (h *Handler) launchDeepLink(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	target, err := h.svc.InitiateDeepLinkLaunch(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound) //nolint:gosec // URL is built from a validated registered tool URL
+}
+
+func (h *Handler) deepLinkReturn(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		httpapi.BadRequest(w, "invalid_request", "Invalid form submission", nil)
+		return
+	}
+	links, courseID, err := h.svc.CompleteDeepLink(r.Context(), r.FormValue("JWT"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		httpapi.JSON(w, http.StatusCreated, map[string]any{"course_id": courseID, "deep_links": links})
+		return
+	}
+	http.Redirect(w, r, "/courses/"+url.PathEscape(courseID)+"/lti", http.StatusSeeOther)
 }
 
 func (h *Handler) listAdmin(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +347,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.NotFound(w, "lti_tool_not_found", "LTI tool not found")
 	case errors.Is(err, ErrLineItemNotFound):
 		httpapi.NotFound(w, "lti_line_item_not_found", "LTI line item not found")
+	case errors.Is(err, ErrDeepLinkNotFound):
+		httpapi.NotFound(w, "lti_deep_link_not_found", "LTI deep link not found")
+	case errors.Is(err, ErrInvalidDeepLink):
+		httpapi.Unauthorized(w, "lti_deep_link_invalid", "Invalid or expired LTI deep linking response")
 	case errors.Is(err, courseaccess.ErrNotFound):
 		httpapi.NotFound(w, "course_not_found", "Course not found")
 	default:

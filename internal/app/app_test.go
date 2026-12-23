@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -3472,6 +3473,208 @@ func TestLTIAdvantageFlow(t *testing.T) {
 	}).Serialize()
 	if status, _ := requestToken(nrpsScope, otherToken); status != http.StatusUnauthorized {
 		t.Fatalf("expected invalid signature 401, got %d", status)
+	}
+}
+
+func TestLTIDeepLinkingFlow(t *testing.T) {
+	toolKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk := jose.JSONWebKey{Key: &toolKey.PublicKey, KeyID: "deep-key", Algorithm: "RS256", Use: "sig"}
+	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []jose.JSONWebKey{jwk}})
+	}))
+	defer jwksServer.Close()
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	aliceID, _ := alice.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Deep Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobID, _ := bob.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	tool := alice.post("/api/v1/admin/lti-tools", map[string]any{
+		"name": "Deep Tool", "client_id": "deep-client", "deployment_id": "deep-deploy",
+		"initiate_login_url": "https://tool.example.com/lti/login",
+		"launch_url":         "https://tool.example.com/lti/launch",
+		"jwks_url":           jwksServer.URL + "/keys",
+	})
+	expectStatus(t, tool, http.StatusCreated)
+	toolID, _ := tool.data["id"].(string)
+
+	noRedirect := *alice.client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	startReq, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/lti/tools/"+toolID+"/deep-link?course_id="+courseID, nil)
+	startResp, err := noRedirect.Do(startReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = startResp.Body.Close()
+	if startResp.StatusCode != http.StatusFound {
+		t.Fatalf("start deep link status = %d", startResp.StatusCode)
+	}
+	initLocation, _ := url.Parse(startResp.Header.Get("Location"))
+	messageHint := initLocation.Query().Get("lti_message_hint")
+	if !strings.HasPrefix(messageHint, "deep:") {
+		t.Fatalf("unexpected deep link message hint: %q", messageHint)
+	}
+	deepToken := strings.TrimPrefix(messageHint, "deep:")
+	authorizeParams := url.Values{}
+	authorizeParams.Set("client_id", "deep-client")
+	authorizeParams.Set("redirect_uri", "https://tool.example.com/lti/launch")
+	authorizeParams.Set("state", "state-dl")
+	authorizeParams.Set("nonce", "nonce-dl")
+	authorizeParams.Set("lti_message_hint", messageHint)
+	authorizeParams.Set("login_hint", aliceID)
+	authorizeParams.Set("response_mode", "form_post")
+	authorizeParams.Set("response_type", "id_token")
+	authorizeResp := alice.get("/api/v1/lti/authorize?" + authorizeParams.Encode())
+	expectStatus(t, authorizeResp, http.StatusOK)
+	idTokenPattern := regexp.MustCompile(`name="id_token" value="([^"]+)"`)
+	match := idTokenPattern.FindStringSubmatch(string(authorizeResp.raw))
+	if len(match) != 2 {
+		t.Fatalf("missing id_token in authorize HTML: %s", authorizeResp.raw)
+	}
+	parsedPlatformToken, err := jwt.ParseSigned(match[1], []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var platformClaims map[string]any
+	if err := parsedPlatformToken.UnsafeClaimsWithoutVerification(&platformClaims); err != nil {
+		t.Fatal(err)
+	}
+	if platformClaims["https://purl.imsglobal.org/spec/lti/claim/message_type"] != "LtiDeepLinkingRequest" {
+		t.Fatalf("unexpected message type: %+v", platformClaims)
+	}
+	settings, _ := platformClaims["https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings"].(map[string]any)
+	if settings["data"] != deepToken || !strings.HasSuffix(settings["deep_link_return_url"].(string), "/api/v1/lti/deep-link/return") {
+		t.Fatalf("unexpected deep linking settings: %+v", settings)
+	}
+
+	responseSigner, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.RS256,
+		Key:       jose.JSONWebKey{Key: toolKey, KeyID: "deep-key", Algorithm: "RS256"},
+	}, (&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	responseToken, err := jwt.Signed(responseSigner).Claims(map[string]any{
+		"iss": "deep-client", "sub": "deep-client", "aud": "http://localhost:8080",
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
+		"https://purl.imsglobal.org/spec/lti/claim/deployment_id": "deep-deploy",
+		"https://purl.imsglobal.org/spec/lti/claim/message_type":  "LtiDeepLinkingResponse",
+		"https://purl.imsglobal.org/spec/lti/claim/version":       "1.3.0",
+		"https://purl.imsglobal.org/spec/lti-dl/claim/data":       deepToken,
+		"https://purl.imsglobal.org/spec/lti-dl/claim/content_items": []map[string]any{{
+			"type": "ltiResourceLink", "title": "Chosen Lab",
+			"url": "https://tool.example.com/content/chosen", "custom": map[string]any{"chapter": "2"},
+		}},
+	}).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	returnReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/lti/deep-link/return", strings.NewReader(url.Values{"JWT": {responseToken}}.Encode()))
+	returnReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	returnReq.Header.Set("Accept", "application/json")
+	returnResp, err := http.DefaultClient.Do(returnReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	returnRaw, _ := io.ReadAll(returnResp.Body)
+	_ = returnResp.Body.Close()
+	if returnResp.StatusCode != http.StatusCreated {
+		t.Fatalf("deep link return status=%d body=%s", returnResp.StatusCode, returnRaw)
+	}
+	var returned struct {
+		CourseID  string `json:"course_id"`
+		DeepLinks []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+			URL   string `json:"url"`
+		} `json:"deep_links"`
+	}
+	if err := json.Unmarshal(returnRaw, &returned); err != nil {
+		t.Fatal(err)
+	}
+	if returned.CourseID != courseID || len(returned.DeepLinks) != 1 || returned.DeepLinks[0].Title != "Chosen Lab" {
+		t.Fatalf("unexpected deep link response: %s", returnRaw)
+	}
+	deepLinkID := returned.DeepLinks[0].ID
+
+	list := bob.get("/api/v1/courses/" + courseID + "/lti/deep-links")
+	expectStatus(t, list, http.StatusOK)
+	if links, _ := list.data["deep_links"].([]any); len(links) != 1 {
+		t.Fatalf("unexpected deep link list: %s", list.raw)
+	}
+	launchNoRedirect := *bob.client
+	launchNoRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	launchReq, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/lti/deep-links/"+deepLinkID+"/launch", nil)
+	launchResp, err := launchNoRedirect.Do(launchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = launchResp.Body.Close()
+	if launchResp.StatusCode != http.StatusFound {
+		t.Fatalf("deep link launch status = %d", launchResp.StatusCode)
+	}
+	launchURL, _ := url.Parse(launchResp.Header.Get("Location"))
+	linkHint := launchURL.Query().Get("lti_message_hint")
+	if linkHint != "link:"+deepLinkID {
+		t.Fatalf("unexpected link message hint: %q", linkHint)
+	}
+	linkParams := url.Values{}
+	linkParams.Set("client_id", "deep-client")
+	linkParams.Set("redirect_uri", "https://tool.example.com/content/chosen")
+	linkParams.Set("state", "state-link")
+	linkParams.Set("nonce", "nonce-link")
+	linkParams.Set("lti_message_hint", linkHint)
+	linkParams.Set("login_hint", bobID)
+	linkParams.Set("response_mode", "form_post")
+	linkParams.Set("response_type", "id_token")
+	linkAuthorize := bob.get("/api/v1/lti/authorize?" + linkParams.Encode())
+	expectStatus(t, linkAuthorize, http.StatusOK)
+	linkMatch := idTokenPattern.FindStringSubmatch(string(linkAuthorize.raw))
+	if len(linkMatch) != 2 {
+		t.Fatalf("missing link id_token: %s", linkAuthorize.raw)
+	}
+	linkToken, _ := jwt.ParseSigned(linkMatch[1], []jose.SignatureAlgorithm{jose.RS256})
+	var linkClaims map[string]any
+	if err := linkToken.UnsafeClaimsWithoutVerification(&linkClaims); err != nil {
+		t.Fatal(err)
+	}
+	if linkClaims["https://purl.imsglobal.org/spec/lti/claim/target_link_uri"] != "https://tool.example.com/content/chosen" {
+		t.Fatalf("unexpected link target: %+v", linkClaims)
+	}
+	resourceLink, _ := linkClaims["https://purl.imsglobal.org/spec/lti/claim/resource_link"].(map[string]any)
+	customClaim, _ := linkClaims["https://purl.imsglobal.org/spec/lti/claim/custom"].(map[string]any)
+	if resourceLink["title"] != "Chosen Lab" || customClaim["chapter"] != "2" {
+		t.Fatalf("unexpected resource link/custom claims: %+v", linkClaims)
+	}
+	// Invalid deep linking response gets 401.
+	badReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/lti/deep-link/return", strings.NewReader("JWT=invalid"))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("invalid deep link response status = %d", badResp.StatusCode)
 	}
 }
 

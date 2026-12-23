@@ -114,9 +114,14 @@ func Migrations() []database.Migration {
 	if err != nil {
 		panic(fmt.Sprintf("lti: read migration 0002: %v", err))
 	}
+	third, err := migrationsFS.ReadFile("migrations/0003_deep_linking.sql")
+	if err != nil {
+		panic(fmt.Sprintf("lti: read migration 0003: %v", err))
+	}
 	return []database.Migration{
 		{Module: "lti", Version: 1, Name: "init", SQL: string(first)},
 		{Module: "lti", Version: 2, Name: "advantage", SQL: string(second)},
+		{Module: "lti", Version: 3, Name: "deep_linking", SQL: string(third)},
 	}
 }
 
@@ -355,9 +360,6 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
-	if strings.TrimSpace(in.RedirectURI) != "" && strings.TrimSpace(in.RedirectURI) != tool.LaunchURL {
-		return AuthorizeResult{}, &ValidationError{Fields: map[string]string{"redirect_uri": "does not match the registered launch URL"}}
-	}
 	if in.ResponseMode != "" && in.ResponseMode != "form_post" {
 		return AuthorizeResult{}, &ValidationError{Fields: map[string]string{"response_mode": "must be form_post"}}
 	}
@@ -370,19 +372,12 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 	if in.LoginHint != "" && in.LoginHint != p.UserID {
 		return AuthorizeResult{}, ErrForbidden
 	}
-	courseID := strings.TrimSpace(in.MessageHint)
-	if courseID == "" {
-		return AuthorizeResult{}, &ValidationError{Fields: map[string]string{"lti_message_hint": "is required"}}
-	}
-	ref, err := s.courses.CheckAccess(ctx, p, courseID)
+	target, err := s.resolveAuthorizeTarget(ctx, p, tool, in.MessageHint)
 	if err != nil {
-		if errors.Is(err, courseaccess.ErrForbidden) {
-			return AuthorizeResult{}, ErrForbidden
-		}
 		return AuthorizeResult{}, err
 	}
-	if !ref.CanManage && !ref.Enrolled {
-		return AuthorizeResult{}, ErrForbidden
+	if !target.allowsRedirect(in.RedirectURI) {
+		return AuthorizeResult{}, &ValidationError{Fields: map[string]string{"redirect_uri": "does not match the registered launch URL"}}
 	}
 	key, kid, err := s.signingKey(ctx)
 	if err != nil {
@@ -396,9 +391,9 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 		return AuthorizeResult{}, fmt.Errorf("lti: create signer: %w", err)
 	}
 	now := s.now().UTC()
-	role := "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner"
-	if ref.CanManage {
-		role = "http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor"
+	role := roleLearner
+	if target.canManage {
+		role = roleInstructor
 	}
 	claims := map[string]any{
 		"iss":                              s.publicURL,
@@ -409,25 +404,41 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 		"nonce":                            in.Nonce,
 		"email":                            p.Email,
 		"name":                             p.DisplayName,
-		ltiClaimPrefix + "message_type":    "LtiResourceLinkRequest",
+		ltiClaimPrefix + "message_type":    target.messageType,
 		ltiClaimPrefix + "version":         "1.3.0",
 		ltiClaimPrefix + "deployment_id":   tool.DeploymentID,
-		ltiClaimPrefix + "target_link_uri": tool.LaunchURL,
+		ltiClaimPrefix + "target_link_uri": target.targetLinkURI,
 		ltiClaimPrefix + "resource_link": map[string]any{
-			"id": tool.ID, "title": tool.Name,
+			"id": target.resourceID, "title": target.resourceTitle,
 		},
 		ltiClaimPrefix + "context": map[string]any{
-			"id": courseID, "title": ref.Title, "type": []string{"CourseSection"},
+			"id": target.courseID, "title": target.courseTitle, "type": []string{"CourseSection"},
 		},
 		ltiClaimPrefix + "roles": []string{role},
-		"https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice": map[string]any{
-			"context_memberships_url": s.publicURL + "/api/v1/lti/nrps/memberships?context_id=" + url.QueryEscape(courseID),
+	}
+	if len(target.custom) > 0 {
+		claims[ltiClaimPrefix+"custom"] = target.custom
+	}
+	if target.messageType == "LtiDeepLinkingRequest" {
+		claims["https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings"] = map[string]any{
+			"deep_link_return_url":                 s.publicURL + "/api/v1/lti/deep-link/return",
+			"accept_types":                         []string{"ltiResourceLink"},
+			"accept_presentation_document_targets": []string{"window", "iframe"},
+			"accept_multiple":                      true,
+			"auto_create":                          true,
+			"data":                                 target.deepLinkData,
+			"title":                                "Select content",
+			"text":                                 "Select content to add to this course",
+		}
+	} else {
+		claims["https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice"] = map[string]any{
+			"context_memberships_url": s.publicURL + "/api/v1/lti/nrps/memberships?context_id=" + url.QueryEscape(target.courseID),
 			"service_versions":        []string{"2.0"},
-		},
-		"https://purl.imsglobal.org/spec/lti-ags/claim/endpoint": map[string]any{
+		}
+		claims["https://purl.imsglobal.org/spec/lti-ags/claim/endpoint"] = map[string]any{
 			"scope":     []string{ScopeAGSLineItem, ScopeAGSScore},
-			"lineitems": s.publicURL + "/api/v1/lti/ags/lineitems?course_id=" + url.QueryEscape(courseID),
-		},
+			"lineitems": s.publicURL + "/api/v1/lti/ags/lineitems?course_id=" + url.QueryEscape(target.courseID),
+		}
 	}
 	idToken, err := jwt.Signed(signer).Claims(claims).Serialize()
 	if err != nil {
@@ -436,9 +447,9 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 	_ = s.audit.Record(ctx, audit.Event{
 		OrgID: p.OrgID, ActorID: p.UserID, Action: "lti.launch.authorized",
 		TargetType: "lti_tool", TargetID: tool.ID,
-		Metadata: map[string]any{"course_id": courseID, "client_id": tool.ClientID},
+		Metadata: map[string]any{"course_id": target.courseID, "client_id": tool.ClientID, "message_type": target.messageType},
 	})
-	return AuthorizeResult{IDToken: idToken, State: in.State, Tool: tool, CourseID: courseID}, nil
+	return AuthorizeResult{IDToken: idToken, State: in.State, Tool: tool, CourseID: target.courseID}, nil
 }
 
 // JWKS returns the platform public key set used by tools to verify launches.

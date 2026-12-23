@@ -458,7 +458,9 @@
     "question_attachment_not_found": "Question attachment not found.",
     "webhook_not_found": "Webhook not found.",
     "auth_saml_failed": "SAML authentication failed.",
-    "lti_line_item_not_found": "LTI line item not found."
+    "lti_line_item_not_found": "LTI line item not found.",
+    "lti_deep_link_not_found": "LTI content item not found.",
+    "lti_deep_link_invalid": "Invalid or expired LTI content selection."
   },
   "reports": {
     "open": "Reports",
@@ -500,7 +502,11 @@
     "title": "LTI 1.3 tools",
     "empty": "No LTI tools are registered yet.",
     "clientId": "Client ID",
-    "launch": "Launch"
+    "launch": "Launch",
+    "contentTitle": "Course content",
+    "contentEmpty": "No content selected from LTI tools yet.",
+    "toolsTitle": "Available tools",
+    "pickContent": "Add content"
   },
   "notifications": {
     "title": "Notifications",

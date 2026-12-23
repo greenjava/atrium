@@ -20,7 +20,7 @@ The first milestone implements the core platform:
 - question bank with multiple-choice and short-answer questions, optional question images, partial credit, pass scores, review modes and auto-graded attempts;
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
 - SCORM package import, authenticated content serving and a lightweight SCORM 1.2/2004 runtime API with attempt tracking;
-- LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint, launch UI, NRPS membership sync and AGS assignment line items/score passback;
+- LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint, launch UI, Deep Linking content selection, NRPS membership sync and AGS assignment line items/score passback;
 - in-app notifications with unread badge, email delivery preferences, course activity
   notifications and hourly due-date reminders with deduplication;
 - course completion criteria (assignments, quizzes, minimum grade) with progress
@@ -424,9 +424,12 @@ risk; they do not replace code review for security and business logic.
 - SCORM support covers package import, content serving and a lightweight
   SCORM 1.2/2004 `API`/`API_1484_11` bridge posting completion/score state; it
   does not implement sequencing/navigation or full RTE data models. LTI 1.3
-  supports resource-link launches signed by the platform JWKS, but Deep
-  Linking, Assignment and Grade Services (AGS), Names and Roles (NRPS) and
-  dynamic registration are not implemented yet.
+  supports resource-link launches signed by the platform JWKS, Deep Linking
+  content selection (`ltiResourceLink` items), NRPS context memberships and
+  AGS assignment line items/score passback for assignments via OAuth2
+  client-assertion tokens (tool JWKS URL required). Dynamic registration,
+  quiz/gradebook AGS line items and AGS result containers are not implemented
+  yet.
 - Image resources support PNG, JPEG, GIF and WebP up to 5 MiB, stored locally
   or in S3-compatible storage. Derived variants are JPEG or PNG only; there is
   no CDN/public signed URL mode, crop/format conversion API or animated
@@ -446,7 +449,7 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: LTI 1.3 Deep Linking and richer SCORM sequencing.
+Near term: richer SCORM sequencing and plugin administration.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins,

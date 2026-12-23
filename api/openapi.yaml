@@ -1927,6 +1927,108 @@ paths:
           description: Insufficient scope
         '404':
           $ref: '#/components/responses/Error'
+  /lti/deep-link/return:
+    post:
+      summary: LTI 1.3 Deep Linking return endpoint
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [JWT]
+              properties:
+                JWT:
+                  type: string
+      responses:
+        '201':
+          description: Selected content items stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [course_id, deep_links]
+                properties:
+                  course_id:
+                    type: string
+                  deep_links:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LtiDeepLink'
+        '303':
+          description: Redirect to the course LTI page
+        '401':
+          $ref: '#/components/responses/Error'
+  /lti/tools/{id}/deep-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Start an LTI Deep Linking selection flow (course manager)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: course_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the tool OIDC initiation URL
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/lti/deep-links:
+    parameters:
+      - name: courseId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: List Deep Linking content items for a course
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deep Linking content items
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deep_links]
+                properties:
+                  deep_links:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LtiDeepLink'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /lti/deep-links/{id}/launch:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Launch a Deep Linking content item
+      security:
+        - cookieAuth: []
+      responses:
+        '302':
+          description: Redirect to the tool OIDC initiation URL
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /lti/tools:
     get:
       summary: List LTI tools available in the caller organization
@@ -5230,6 +5332,29 @@ components:
         max_score:
           type: integer
         updated_at:
+          type: string
+    LtiDeepLink:
+      type: object
+      required: [id, tool_id, course_id, title, url, created_by, created_at]
+      properties:
+        id:
+          type: string
+        tool_id:
+          type: string
+        tool_name:
+          type: string
+        course_id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+        custom:
+          type: object
+          additionalProperties: true
+        created_by:
+          type: string
+        created_at:
           type: string
     LtiTool:
       type: object

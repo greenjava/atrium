@@ -647,6 +647,18 @@ export interface LtiToolInput {
   jwks_url?: string;
 }
 
+export interface LtiDeepLink {
+  id: string;
+  tool_id: string;
+  tool_name?: string;
+  course_id: string;
+  title: string;
+  url: string;
+  custom?: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -1181,6 +1193,11 @@ export const api = {
   listAvailableLtiTools: () => request<{ tools: LtiTool[] }>('/lti/tools'),
   ltiLaunchUrl: (toolId: string, courseId: string) =>
     `/api/v1/lti/tools/${toolId}/launch?course_id=${encodeURIComponent(courseId)}`,
+  ltiDeepLinkStartUrl: (toolId: string, courseId: string) =>
+    `/api/v1/lti/tools/${toolId}/deep-link?course_id=${encodeURIComponent(courseId)}`,
+  ltiDeepLinkLaunchUrl: (id: string) => `/api/v1/lti/deep-links/${id}/launch`,
+  listLtiDeepLinks: (courseId: string) =>
+    request<{ deep_links: LtiDeepLink[] }>(`/courses/${courseId}/lti/deep-links`),
   adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
   health: async (): Promise<{ status: string; version: string }> => {

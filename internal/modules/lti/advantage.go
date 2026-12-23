@@ -193,52 +193,9 @@ func (s *Service) toolByClientIDGlobal(ctx context.Context, clientID string) (To
 }
 
 func (s *Service) verifyClientAssertion(ctx context.Context, tool Tool, assertion string) error {
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, tool.JWKSURL, nil)
+	claims, err := s.verifySignedJWT(ctx, tool, assertion)
 	if err != nil {
-		return errors.New("invalid tool JWKS URL")
-	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-	if err != nil {
-		return errors.New("could not fetch tool JWKS")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("tool JWKS returned HTTP %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return errors.New("could not read tool JWKS")
-	}
-	var keySet struct {
-		Keys []jose.JSONWebKey `json:"keys"`
-	}
-	if err := json.Unmarshal(raw, &keySet); err != nil || len(keySet.Keys) == 0 {
-		return errors.New("tool JWKS is invalid")
-	}
-	parsed, err := jwt.ParseSigned(assertion, []jose.SignatureAlgorithm{
-		jose.RS256, jose.RS384, jose.RS512, jose.ES256, jose.ES384, jose.ES512,
-	})
-	if err != nil || len(parsed.Headers) == 0 {
-		return errors.New("client assertion is not a valid JWT")
-	}
-	kid := parsed.Headers[0].KeyID
-	var claims map[string]any
-	verified := false
-	for _, key := range keySet.Keys {
-		if kid != "" && key.KeyID != "" && key.KeyID != kid {
-			continue
-		}
-		var candidate map[string]any
-		if err := parsed.Claims(key.Key, &candidate); err == nil {
-			claims = candidate
-			verified = true
-			break
-		}
-	}
-	if !verified || claims == nil {
-		return errors.New("client assertion signature is invalid")
+		return err
 	}
 	now := s.now().Unix()
 	iss, _ := claims["iss"].(string)
@@ -260,6 +217,53 @@ func (s *Service) verifyClientAssertion(ctx context.Context, tool Tool, assertio
 		return errors.New("client assertion jti is required")
 	}
 	return nil
+}
+
+func (s *Service) verifySignedJWT(ctx context.Context, tool Tool, rawJWT string) (map[string]any, error) {
+	if strings.TrimSpace(tool.JWKSURL) == "" {
+		return nil, errors.New("tool has no JWKS URL configured")
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, tool.JWKSURL, nil)
+	if err != nil {
+		return nil, errors.New("invalid tool JWKS URL")
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return nil, errors.New("could not fetch tool JWKS")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tool JWKS returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, errors.New("could not read tool JWKS")
+	}
+	var keySet struct {
+		Keys []jose.JSONWebKey `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &keySet); err != nil || len(keySet.Keys) == 0 {
+		return nil, errors.New("tool JWKS is invalid")
+	}
+	parsed, err := jwt.ParseSigned(rawJWT, []jose.SignatureAlgorithm{
+		jose.RS256, jose.RS384, jose.RS512, jose.ES256, jose.ES384, jose.ES512,
+	})
+	if err != nil || len(parsed.Headers) == 0 {
+		return nil, errors.New("JWT is not a valid signed token")
+	}
+	kid := parsed.Headers[0].KeyID
+	for _, key := range keySet.Keys {
+		if kid != "" && key.KeyID != "" && key.KeyID != kid {
+			continue
+		}
+		var candidate map[string]any
+		if err := parsed.Claims(key.Key, &candidate); err == nil {
+			return candidate, nil
+		}
+	}
+	return nil, errors.New("JWT signature is invalid")
 }
 
 func numericClaim(value any) (float64, bool) {

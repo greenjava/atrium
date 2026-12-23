@@ -458,7 +458,9 @@
     "question_attachment_not_found": "Pièce jointe de la question introuvable.",
     "webhook_not_found": "Webhook introuvable.",
     "auth_saml_failed": "Échec de l’authentification SAML.",
-    "lti_line_item_not_found": "Élément de notation LTI introuvable."
+    "lti_line_item_not_found": "Élément de notation LTI introuvable.",
+    "lti_deep_link_not_found": "Contenu LTI introuvable.",
+    "lti_deep_link_invalid": "Sélection de contenu LTI invalide ou expirée."
   },
   "reports": {
     "open": "Rapports",
@@ -500,7 +502,11 @@
     "title": "Outils LTI 1.3",
     "empty": "Aucun outil LTI enregistré pour le moment.",
     "clientId": "Client ID",
-    "launch": "Lancer"
+    "launch": "Lancer",
+    "contentTitle": "Contenu du cours",
+    "contentEmpty": "Aucun contenu sélectionné depuis les outils LTI.",
+    "toolsTitle": "Outils disponibles",
+    "pickContent": "Ajouter du contenu"
   },
   "notifications": {
     "title": "Notifications",

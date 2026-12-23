@@ -6,7 +6,7 @@ GOFLAGS ?=
 
 setup:
 	go mod download
-	cd web && npm install
+	cd web && npm install && npm run build
 
 web-install:
 	cd web && npm install
@@ -21,7 +21,7 @@ build: web-build
 run: web-build
 	go run ./cmd/atrium serve
 
-dev:
+dev: web-build
 	@set -e; \
 	mkdir -p bin; \
 	go build -o bin/atrium ./cmd/atrium; \
@@ -43,7 +43,7 @@ fmt-check:
 	@files=$$(gofmt -l cmd internal web/*.go); \
 	if [ -n "$$files" ]; then echo "Files need gofmt:"; echo "$$files"; exit 1; fi
 
-lint: fmt-check
+lint: web-build fmt-check
 	go vet ./...
 	@if command -v golangci-lint >/dev/null 2>&1; then \
 		golangci-lint run ./...; \
@@ -55,7 +55,7 @@ lint: fmt-check
 check: lint test-race
 
 clean:
-	rm -rf bin coverage.out coverage.html
+	rm -rf bin coverage.out coverage.html web/dist
 
 examples-build:
 	cd examples/plugins/study-tips/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .

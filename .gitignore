@@ -15,9 +15,10 @@
 coverage.out
 coverage.html
 
-# Frontend dependencies (dist is committed because it is embedded in the Go binary)
+# Frontend dependencies and generated build output
 /web/node_modules/
 /web/.vite/
+/web/dist/
 
 # Editor / OS
 .DS_Store

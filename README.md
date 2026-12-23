@@ -61,7 +61,7 @@ Or in two terminals:
 
 ```bash
 # terminal 1: API on :8080
-go run ./cmd/atrium serve
+make web-build && go run ./cmd/atrium serve
 
 # terminal 2: Vite dev server on :5173 with /api proxy
 cd web && npm run dev
@@ -69,6 +69,12 @@ cd web && npm run dev
 
 Vite proxies `/api` to `http://localhost:8080`; the Go server must be running
 for the frontend to work. Open <http://localhost:5173> during development.
+
+The React application is built into `web/dist`, which is generated output and
+therefore ignored by Git. The Go binary embeds that directory with `go:embed`,
+so build the frontend first (`make web-build`, `make setup`, `make build` or
+any Make test target) before running direct `go build` / `go test` commands or
+`go run ./cmd/atrium serve` on a fresh checkout.
 
 ## Configuration
 

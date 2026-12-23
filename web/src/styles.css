@@ -1006,3 +1006,42 @@ a:focus-visible {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.widget-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.widget-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.widget-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.widget-list {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.widget-text {
+  margin: 0;
+}
+
+.widget-badge-warning {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+
+.widget-badge-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

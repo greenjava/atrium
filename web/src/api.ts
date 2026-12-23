@@ -316,6 +316,33 @@ export interface PluginSignature {
   key_id?: string;
 }
 
+export interface PluginWidgetDeclaration {
+  id: string;
+  slot: string;
+  title?: string;
+  description?: string;
+  action: string;
+}
+
+export interface WidgetElement {
+  type: string;
+  text?: string;
+  label?: string;
+  value?: string;
+  href?: string;
+  items?: string[];
+  tone?: string;
+}
+
+export interface PluginWidget {
+  plugin_id: string;
+  plugin_name: string;
+  widget_id: string;
+  slot: string;
+  title: string;
+  elements: WidgetElement[];
+}
+
 export interface PluginInfo {
   id: string;
   name: string;
@@ -327,6 +354,7 @@ export interface PluginInfo {
   events?: string[];
   actions?: PluginAction[];
   settings?: PluginSetting[];
+  widgets?: PluginWidgetDeclaration[];
   signature?: PluginSignature;
   status: string;
   error?: string;
@@ -1281,6 +1309,9 @@ export const api = {
     request<{ deep_links: LtiDeepLink[] }>(`/courses/${courseId}/lti/deep-links`),
   adminBackupUrl: '/api/v1/admin/backup',
   listPlugins: () => request<{ plugins: PluginInfo[] }>('/plugins'),
+  getDashboardWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/dashboard'),
+  getCourseWidgets: (courseId: string) =>
+    request<{ widgets: PluginWidget[] }>(`/courses/${courseId}/widgets`),
   reloadPlugins: () =>
     request<{ plugins: PluginInfo[] }>('/admin/plugins/reload', { method: 'POST' }),
   getPluginSettings: (id: string) => request<PluginSettings>(`/admin/plugins/${id}/settings`),

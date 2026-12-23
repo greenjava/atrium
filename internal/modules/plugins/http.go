@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/httpapi"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 )
@@ -33,10 +34,36 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("POST /api/v1/admin/plugins/reload", mw(http.HandlerFunc(h.reload)))
 	mux.Handle("GET /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.getSettings)))
 	mux.Handle("PUT /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.updateSettings)))
+	mux.Handle("GET /api/v1/widgets/dashboard", mw(http.HandlerFunc(h.dashboardWidgets)))
+	mux.Handle("GET /api/v1/courses/{courseId}/widgets", mw(http.HandlerFunc(h.courseWidgets)))
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	httpapi.JSON(w, http.StatusOK, map[string]any{"plugins": h.svc.runtime.List()})
+}
+
+func (h *Handler) dashboardWidgets(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	widgets := h.svc.DashboardWidgets(r.Context(), p, parseLocale(r.Header.Get("Accept-Language")))
+	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
+}
+
+func (h *Handler) courseWidgets(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	widgets, err := h.svc.CourseWidgets(r.Context(), p, r.PathValue("courseId"), parseLocale(r.Header.Get("Accept-Language")))
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
 }
 
 func (h *Handler) reload(w http.ResponseWriter, r *http.Request) {
@@ -97,10 +124,12 @@ func writeSettingsError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &validation):
 		httpapi.BadRequest(w, "validation_error", "Validation failed", validation.Fields)
-	case errors.Is(err, ErrForbidden):
+	case errors.Is(err, ErrForbidden), errors.Is(err, courseaccess.ErrForbidden):
 		httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
 	case errors.Is(err, ErrNotFound):
 		httpapi.NotFound(w, "plugin.not_found", "Plugin not found")
+	case errors.Is(err, courseaccess.ErrNotFound):
+		httpapi.NotFound(w, "course_not_found", "Course not found")
 	case errors.Is(err, ErrInvalidPlugin):
 		httpapi.BadRequest(w, "plugin.invalid", "Plugin is invalid and cannot be configured", nil)
 	default:

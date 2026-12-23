@@ -4017,6 +4017,56 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /widgets/dashboard:
+    get:
+      summary: Render loaded plugin widgets for the dashboard slot
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Validated dashboard widgets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [widgets]
+                properties:
+                  widgets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginWidget'
+        '401':
+          $ref: '#/components/responses/Error'
+  /courses/{courseId}/widgets:
+    parameters:
+      - name: courseId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Render loaded plugin widgets for a course the caller can access
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Validated course widgets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [widgets]
+                properties:
+                  widgets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginWidget'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /plugins:
     get:
       summary: List discovered WebAssembly plugins and their status
@@ -4989,6 +5039,62 @@ components:
           additionalProperties:
             type: boolean
           description: Secret setting keys with a stored value; secret values are never returned.
+    PluginWidgetDeclaration:
+      type: object
+      required: [id, slot, action]
+      properties:
+        id:
+          type: string
+        slot:
+          type: string
+          enum: [dashboard, course]
+        title:
+          type: string
+        description:
+          type: string
+        action:
+          type: string
+    PluginWidgetElement:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [heading, text, badge, stat, list, link, divider]
+        text:
+          type: string
+        label:
+          type: string
+        value:
+          type: string
+        href:
+          type: string
+        items:
+          type: array
+          items:
+            type: string
+        tone:
+          type: string
+          enum: [neutral, success, warning, error]
+    PluginWidget:
+      type: object
+      required: [plugin_id, plugin_name, widget_id, slot, title, elements]
+      properties:
+        plugin_id:
+          type: string
+        plugin_name:
+          type: string
+        widget_id:
+          type: string
+        slot:
+          type: string
+          enum: [dashboard, course]
+        title:
+          type: string
+        elements:
+          type: array
+          items:
+            $ref: '#/components/schemas/PluginWidgetElement'
     PluginSignature:
       type: object
       required: [state]
@@ -5018,7 +5124,7 @@ components:
           type: array
           items:
             type: string
-          description: 'Supported capabilities: events, storage, http'
+          description: 'Supported capabilities: events, storage, http, widgets'
         events:
           type: array
           items:
@@ -5037,6 +5143,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PluginSetting'
+        widgets:
+          type: array
+          items:
+            $ref: '#/components/schemas/PluginWidgetDeclaration'
         http_allowlist:
           type: array
           items:

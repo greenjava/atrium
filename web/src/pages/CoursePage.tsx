@@ -7,12 +7,14 @@ import {
   api,
   type Cohort,
   type CourseDetail,
+  type PluginWidget,
   type Resource,
   type ResourceType,
 } from '../api';
 import { AssignmentCard } from '../components/AssignmentCard';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Markdown } from '../components/Markdown';
+import { PluginWidgets } from '../components/PluginWidgets';
 import { useI18n } from '../i18n';
 
 export function CoursePage() {
@@ -23,6 +25,7 @@ export function CoursePage() {
   const [detail, setDetail] = useState<CourseDetail | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[] | null>(null);
   const [assignments, setAssignments] = useState<Assignment[] | null>(null);
+  const [widgets, setWidgets] = useState<PluginWidget[]>([]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
   const [cohortId, setCohortId] = useState('');
   const [cohortRole, setCohortRole] = useState<'student' | 'teacher'>('student');
@@ -52,13 +55,15 @@ export function CoursePage() {
     if (!id) return;
     try {
       const data = await api.getCourse(id);
-      const [annData, assignData] = await Promise.all([
+      const [annData, assignData, widgetData] = await Promise.all([
         api.listAnnouncements(id),
         api.listAssignments(id),
+        api.getCourseWidgets(id).catch(() => ({ widgets: [] as PluginWidget[] })),
       ]);
       setDetail(data);
       setAnnouncements(annData.announcements);
       setAssignments(assignData.assignments);
+      setWidgets(widgetData.widgets);
       if (data.can_manage) {
         const cohortData = await api.listCohorts();
         setCohorts(cohortData.cohorts);
@@ -307,6 +312,8 @@ export function CoursePage() {
           )}
         </div>
       </header>
+
+      <PluginWidgets widgets={widgets} />
 
       {detail.can_manage && (
         <section className="card" aria-labelledby="edit-course-heading">

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/audit"
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/authz"
+	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 )
@@ -44,6 +46,8 @@ type Service struct {
 	db      *database.DB
 	runtime *plugin.Runtime
 	audit   audit.Recorder
+	courses courseaccess.Checker
+	logger  *slog.Logger
 	now     func() time.Time
 	mu      sync.Mutex
 }
@@ -54,7 +58,7 @@ func NewService(db *database.DB, runtime *plugin.Runtime, recorder audit.Recorde
 		recorder = audit.NopRecorder{}
 	}
 	return &Service{
-		db: db, runtime: runtime, audit: recorder,
+		db: db, runtime: runtime, audit: recorder, logger: slog.Default(),
 		now: func() time.Time { return time.Now().UTC() },
 	}
 }

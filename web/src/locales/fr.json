@@ -411,7 +411,8 @@
     "pluginSignature": "Signature",
     "pluginSignature_verified": "vérifiée",
     "pluginSignature_unsigned": "non signé",
-    "pluginSignature_invalid": "invalide"
+    "pluginSignature_invalid": "invalide",
+    "widgets": "Widgets"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -576,5 +577,8 @@
     "noGroups": "Aucun groupe de cours pour le moment. Créez d’abord des groupes.",
     "save": "Enregistrer les restrictions",
     "saved": "Enregistré"
+  },
+  "widgets": {
+    "region": "Widgets de plugins"
   }
 }

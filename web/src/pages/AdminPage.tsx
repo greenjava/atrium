@@ -1020,7 +1020,11 @@ export function AdminPage() {
               <p className="metadata">
                 {t('admin.events')}: {(plugin.events ?? []).join(', ') || '—'} ·{' '}
                 {t('admin.actions')}:{' '}
-                {(plugin.actions ?? []).map((action) => action.name).join(', ') || '—'}
+                {(plugin.actions ?? []).map((action) => action.name).join(', ') || '—'} ·{' '}
+                {t('admin.widgets')}:{' '}
+                {(plugin.widgets ?? [])
+                  .map((widget) => `${widget.id} (${widget.slot})`)
+                  .join(', ') || '—'}
               </p>
               {plugin.status === 'loaded' && settings && (
                 <details className="stack">

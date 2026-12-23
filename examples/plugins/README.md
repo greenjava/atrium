@@ -11,12 +11,13 @@ Two example WebAssembly plugins are provided. Each directory contains:
 | `study-tips` | Authenticated HTTP action with no capabilities and a `default_locale` setting (`GET /api/v1/plugins/study-tips/actions/tip?lang=fr`) |
 | `course-journal` | Event subscriptions (`events`) and sandboxed per-plugin storage (`storage`) at `/data`, read back through the `summary` action |
 | `http-client` | Allowlisted outbound HTTP through the `http` capability and `atrium.http_request` host import (`GET /api/v1/plugins/http-client/actions/fetch?url=https://api.example.com/data`) |
+| `widget-demo` | Declarative dashboard and course UI widgets through the `widgets` capability (`GET /api/v1/widgets/dashboard`, `GET /api/v1/courses/{courseId}/widgets`) |
 
 ## Install the examples locally
 
 ```bash
 mkdir -p plugins
-cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client plugins/
+cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo plugins/
 ./bin/atrium plugins list
 ./bin/atrium serve
 ```
@@ -155,6 +156,44 @@ On failure it returns a negative code: `-1` invalid arguments, `-2` invalid
 request, `-3` denied by allowlist/address policy, `-4` upstream request failed,
 `-5` response too large (bodies over 256 KiB or encoded response over 1 MiB).
 The call shares the plugin invocation timeout (default 3 seconds).
+
+## UI widgets (`widgets` capability)
+
+A plugin with `"capabilities": ["widgets"]` declares one or more widgets in
+`plugin.json`:
+
+```json
+"widgets": [
+  {"id": "study-summary", "slot": "dashboard", "title": "Study summary", "action": "dashboard"}
+]
+```
+
+`slot` is `dashboard` or `course`; `action` must be declared in `actions`.
+The action returns a strict JSON document:
+
+```json
+{
+  "kind": "atrium.widget",
+  "version": 1,
+  "title": "Study summary",
+  "elements": [
+    {"type": "heading", "text": "Today"},
+    {"type": "text", "text": "Review your notes."},
+    {"type": "badge", "label": "3 due", "tone": "warning"},
+    {"type": "stat", "label": "Session", "value": "25 min"},
+    {"type": "list", "items": ["Recall", "Practice"]},
+    {"type": "link", "label": "Home", "href": "/"},
+    {"type": "divider"}
+  ]
+}
+```
+
+The host validates output (document metadata, at most 50 elements, text/list
+limits, allowed tones, safe links) and renders it with host React components.
+For course widgets the action also receives `course_id` and `course_title` in
+`request.query`; the host rejects requests when the user cannot access the
+course. Invalid or failing widgets are logged and skipped so one plugin cannot
+break the page.
 
 ## Rebuild the examples
 

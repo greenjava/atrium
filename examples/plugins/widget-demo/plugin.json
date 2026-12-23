@@ -1,0 +1,35 @@
+{
+  "id": "widget-demo",
+  "name": "Widget Demo",
+  "description": "Adds dashboard and course widgets rendered by the Atrium host.",
+  "version": "0.1.0",
+  "api_version": 1,
+  "entrypoint": "plugin.wasm",
+  "capabilities": ["widgets"],
+  "actions": [
+    {
+      "name": "dashboard",
+      "description": "Return the dashboard widget document."
+    },
+    {
+      "name": "course",
+      "description": "Return the course widget document using the course query context."
+    }
+  ],
+  "widgets": [
+    {
+      "id": "study-summary",
+      "slot": "dashboard",
+      "title": "Study summary",
+      "description": "Study tips and recommended session duration.",
+      "action": "dashboard"
+    },
+    {
+      "id": "course-context",
+      "slot": "course",
+      "title": "Course widget",
+      "description": "Shows the course context passed to the plugin.",
+      "action": "course"
+    }
+  ]
+}

@@ -202,6 +202,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 
 	auditSvc := audit.NewService(db)
 	pluginsSvc := pluginsmod.NewService(db, pluginRuntime, auditSvc)
+	pluginsSvc.SetLogger(logger)
 	if err := pluginsSvc.Load(ctx); err != nil {
 		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
 		_ = db.Close()
@@ -234,6 +235,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		MaxDimension:       cfg.ImageMaxDim,
 		ThumbnailDimension: cfg.ImageThumbDim,
 	})
+	pluginsSvc.SetCourseAccess(coursesSvc)
 	announcementsSvc := announcements.NewService(db, coursesSvc, identitySvc, recorder)
 	assignmentsSvc := assignments.NewService(db, coursesSvc, identitySvc, recorder, fileStore)
 	coursesSvc.SetBeforeDelete(assignmentsSvc.CleanupCourseFiles)

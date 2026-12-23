@@ -45,6 +45,11 @@ var (
 		"events":  true,
 		"storage": true,
 		"http":    true,
+		"widgets": true,
+	}
+	allowedWidgetSlots = map[string]bool{
+		"dashboard": true,
+		"course":    true,
 	}
 	httpHostPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
@@ -73,6 +78,15 @@ type Setting struct {
 	MaxLength   int             `json:"max_length,omitempty"`
 }
 
+// Widget declares a UI widget rendered by the host in a named slot.
+type Widget struct {
+	ID          string `json:"id"`
+	Slot        string `json:"slot"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Action      string `json:"action"`
+}
+
 // Manifest describes a plugin and the capabilities it requests.
 type Manifest struct {
 	ID            string         `json:"id"`
@@ -85,6 +99,7 @@ type Manifest struct {
 	Events        []string       `json:"events,omitempty"`
 	Actions       []Action       `json:"actions,omitempty"`
 	Settings      []Setting      `json:"settings,omitempty"`
+	Widgets       []Widget       `json:"widgets,omitempty"`
 	HTTPAllowlist []string       `json:"http_allowlist,omitempty"`
 	Config        map[string]any `json:"config,omitempty"`
 }
@@ -197,7 +212,52 @@ func ValidateManifest(m Manifest, dir string) error {
 		}
 		seenActions[action.Name] = true
 	}
-	return validateSettings(m.Settings)
+	if err := validateSettings(m.Settings); err != nil {
+		return err
+	}
+	return validateWidgets(m.Widgets, m.Actions, capSet["widgets"])
+}
+
+func validateWidgets(widgets []Widget, actions []Action, capability bool) error {
+	if len(widgets) > 20 {
+		return errors.New("too many widgets (max 20)")
+	}
+	if len(widgets) > 0 && !capability {
+		return errors.New("widgets declared without the \"widgets\" capability")
+	}
+	if capability && len(widgets) == 0 {
+		return errors.New("widgets capability requires at least one widget")
+	}
+	declaredActions := make(map[string]bool, len(actions))
+	for _, action := range actions {
+		declaredActions[action.Name] = true
+	}
+	seen := map[string]bool{}
+	for _, widget := range widgets {
+		if !actionPattern.MatchString(widget.ID) {
+			return fmt.Errorf("invalid widget id %q", widget.ID)
+		}
+		if seen[widget.ID] {
+			return fmt.Errorf("duplicate widget %q", widget.ID)
+		}
+		seen[widget.ID] = true
+		if !allowedWidgetSlots[widget.Slot] {
+			return fmt.Errorf("widget %q has unsupported slot %q", widget.ID, widget.Slot)
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(widget.Title)) > 100 {
+			return fmt.Errorf("widget %q title is too long", widget.ID)
+		}
+		if utf8.RuneCountInString(widget.Description) > 300 {
+			return fmt.Errorf("widget %q description is too long", widget.ID)
+		}
+		if strings.TrimSpace(widget.Action) == "" {
+			return fmt.Errorf("widget %q action is required", widget.ID)
+		}
+		if !declaredActions[widget.Action] {
+			return fmt.Errorf("widget %q references undeclared action %q", widget.ID, widget.Action)
+		}
+	}
+	return nil
 }
 
 func validateHTTPAllowlist(allowlist []string, capability bool) error {

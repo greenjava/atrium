@@ -34,8 +34,9 @@ The first milestone implements the core platform:
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
-  event hooks, administrator settings, live reload, Ed25519-signed bundles
-  and an allowlisted outbound HTTP bridge, plus example plugins;
+  event hooks, declarative UI widgets, administrator settings, live reload,
+  Ed25519-signed bundles and an allowlisted outbound HTTP bridge, plus
+  example plugins;
 - an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
@@ -293,6 +294,44 @@ and key possession but there is no certificate chain, expiry, revocation list
 or online key rotation yet; rotate by adding a new key to
 `ATRIUM_PLUGIN_TRUSTED_KEYS`, re-signing and removing the old key.
 
+### UI widgets
+
+A plugin can declare a `widgets` capability plus up to 20 declarative widgets
+placed in the `dashboard` or `course` host slot. Each widget names a declared
+plugin action returning a strict JSON document (`kind: "atrium.widget"`,
+`version: 1`, optional `title`, 1–50 elements):
+
+```json
+{
+  "kind": "atrium.widget",
+  "version": 1,
+  "title": "Study summary",
+  "elements": [
+    {"type": "text", "text": "Short focused sessions help retention."},
+    {"type": "stat", "label": "Recommended session", "value": "25 min"},
+    {"type": "list", "items": ["Recall key ideas", "Explain aloud"]},
+    {"type": "link", "label": "Back to courses", "href": "/"}
+  ]
+}
+```
+
+Supported elements are `heading`, `text`, `badge` (tones `neutral`, `success`,
+`warning`, `error`), `stat`, `list`, `link` (site-relative path or http(s) URL)
+and `divider`. The host validates all output and renders it with React
+components; plugins never inject HTML or JavaScript. Widget actions receive the
+authenticated user, locale, `slot`, `widget_id`, and for course widgets the
+`course_id` and `course_title` query values after the host checks course
+access. The SPA loads widgets through:
+
+```text
+GET /api/v1/widgets/dashboard
+GET /api/v1/courses/{courseId}/widgets
+```
+
+Widgets are invoked on each page load (no server-side widget cache). Invalid
+or failing widget actions are logged and skipped without affecting other
+widgets or the page. See the `widget-demo` example.
+
 Plugins with the `http` capability import the host module
 `atrium.http_request(req_ptr, req_len, resp_ptr, resp_cap) -> i32` (WASM
 linear-memory pointers). The host parses a JSON request (`method`, `url`,
@@ -304,11 +343,12 @@ out with the plugin call timeout, request bodies are capped at 64 KiB and
 response bodies at 256 KiB (JSON response payload up to 1 MiB). The host
 returns JSON `{"status":200,"headers":{...},"body":"..."}` or a negative error
 code (`-1` arguments, `-2` invalid request, `-3` denied, `-4` upstream error,
-`-5` too large). Three examples are provided in
+`-5` too large). Four examples are provided in
 [`examples/plugins/`](examples/plugins/README.md): `study-tips` (action +
-setting), `course-journal` (events + storage) and `http-client` (allowlisted
-outbound HTTP). They are shipped unsigned so the optional policy works out of
-the box; sign them before enabling `require`. The invocation contract is documented
+setting), `course-journal` (events + storage), `http-client` (allowlisted
+outbound HTTP) and `widget-demo` (dashboard and course UI widgets). They are
+shipped unsigned so the optional policy works out of the box; sign them before
+enabling `require`. The invocation contract is documented
 in [`examples/plugins/README.md`](examples/plugins/README.md) and the design
 rationale in [`docs/adr/0004-wasm-plugins.md`](docs/adr/0004-wasm-plugins.md).
 
@@ -459,8 +499,10 @@ risk; they do not replace code review for security and business logic.
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
-- Plugins have no raw socket access, no database access and no WASM UI
-  widgets yet. Signed bundles verify Ed25519 signatures against static
+- Plugins have no raw socket access and no database access. Plugin UI widgets
+  are declarative server-rendered documents limited to the `dashboard` and
+  `course` slots (no custom client JavaScript/CSS, interactive forms, admin
+  slot or server-side caching yet). Signed bundles verify Ed25519 signatures against static
   `ATRIUM_PLUGIN_TRUSTED_KEYS` entries and cover files with SHA-256, without
   certificates, expiry/revocation lists or automatic key rotation. Opt-in
   outbound HTTP is restricted
@@ -530,7 +572,6 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: WASM UI widgets or richer plugin capabilities.
+Near term: additional widget slots, out-of-process plugins or PostgreSQL hardening.
 
-Later: out-of-process plugins, PostgreSQL hardening, multi-tenant support,
-search, mobile PWA.
+Later: multi-tenant support, search, mobile PWA.

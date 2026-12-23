@@ -1,7 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { type ApiError, api, type CourseSummary } from '../api';
+import { type ApiError, api, type CourseSummary, type PluginWidget } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { PluginWidgets } from '../components/PluginWidgets';
 import { useI18n } from '../i18n';
 
 export function DashboardPage({ role }: { role: string }) {
@@ -9,6 +10,7 @@ export function DashboardPage({ role }: { role: string }) {
   const navigate = useNavigate();
   const canCreate = role === 'owner' || role === 'teacher';
   const [courses, setCourses] = useState<CourseSummary[] | null>(null);
+  const [widgets, setWidgets] = useState<PluginWidget[]>([]);
   const [loadError, setLoadError] = useState<ApiError | Error | null>(null);
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -17,8 +19,12 @@ export function DashboardPage({ role }: { role: string }) {
 
   const load = useCallback(async () => {
     try {
-      const data = await api.listCourses();
+      const [data, widgetData] = await Promise.all([
+        api.listCourses(),
+        api.getDashboardWidgets().catch(() => ({ widgets: [] as PluginWidget[] })),
+      ]);
       setCourses(data.courses);
+      setWidgets(widgetData.widgets);
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err : new Error(t('common.error')));
@@ -51,6 +57,8 @@ export function DashboardPage({ role }: { role: string }) {
           <p className="muted">{t('dashboard.subtitle')}</p>
         </div>
       </div>
+
+      <PluginWidgets widgets={widgets} />
 
       {canCreate && (
         <section className="card" aria-labelledby="create-course-heading">

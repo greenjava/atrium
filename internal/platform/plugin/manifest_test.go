@@ -52,6 +52,23 @@ func TestLoadManifestValid(t *testing.T) {
 	}
 }
 
+func TestLoadManifestWidgets(t *testing.T) {
+	dir := writeTestPlugin(t, map[string]string{
+		"plugin.json": `{"id":"widgets-plugin","name":"Widgets","version":"1","api_version":1,
+		  "capabilities":["widgets"],
+		  "actions":[{"name":"dashboard"}],
+		  "widgets":[{"id":"summary","slot":"dashboard","title":"Summary","action":"dashboard"}]}`,
+		"plugin.wasm": "x",
+	})
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	if len(m.Widgets) != 1 || m.Widgets[0].ID != "summary" || m.Widgets[0].Slot != "dashboard" {
+		t.Fatalf("unexpected widgets: %+v", m.Widgets)
+	}
+}
+
 func TestLoadManifestHTTPAllowlist(t *testing.T) {
 	dir := writeTestPlugin(t, map[string]string{
 		"plugin.json": `{"id":"http-plugin","name":"HTTP","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["api.example.com","*.example.org"]}`,
@@ -221,6 +238,41 @@ func TestLoadManifestRejectsInvalid(t *testing.T) {
 			"duplicate http allowlist entry",
 			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["api.example.com","api.example.com"]}`,
 			"duplicate http_allowlist entry",
+		},
+		{
+			"widget without capability",
+			`{"id":"p","name":"P","version":"1","api_version":1,"actions":[{"name":"a"}],"widgets":[{"id":"w","slot":"dashboard","action":"a"}]}`,
+			"without the \"widgets\" capability",
+		},
+		{
+			"widget capability without widgets",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}]}`,
+			"requires at least one widget",
+		},
+		{
+			"bad widget id",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}],"widgets":[{"id":"Bad_Widget","slot":"dashboard","action":"a"}]}`,
+			"invalid widget id",
+		},
+		{
+			"duplicate widget",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}],"widgets":[{"id":"w","slot":"dashboard","action":"a"},{"id":"w","slot":"course","action":"a"}]}`,
+			"duplicate widget",
+		},
+		{
+			"bad widget slot",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}],"widgets":[{"id":"w","slot":"sidebar","action":"a"}]}`,
+			"unsupported slot",
+		},
+		{
+			"widget action missing",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}],"widgets":[{"id":"w","slot":"dashboard"}]}`,
+			"action is required",
+		},
+		{
+			"widget action undeclared",
+			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["widgets"],"actions":[{"name":"a"}],"widgets":[{"id":"w","slot":"dashboard","action":"b"}]}`,
+			"undeclared action",
 		},
 		{
 			"duplicate setting",

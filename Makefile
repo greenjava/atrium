@@ -61,7 +61,8 @@ examples-build:
 	cd examples/plugins/study-tips/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .
 	cd examples/plugins/course-journal/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .
 	cd examples/plugins/http-client/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .
+	cd examples/plugins/widget-demo/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .
 
 demo-plugins:
 	mkdir -p plugins
-	cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client plugins/
+	cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo plugins/

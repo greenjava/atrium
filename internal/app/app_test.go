@@ -839,6 +839,74 @@ func TestPluginSignaturePolicyAppWiring(t *testing.T) {
 	}
 }
 
+func TestPluginWidgetsFlow(t *testing.T) {
+	server, _ := newTestServerWithPlugins(t, "widget-demo")
+	anon := newTestClient(t, server.URL)
+	unauth := anon.get("/api/v1/widgets/dashboard")
+	expectStatus(t, unauth, http.StatusUnauthorized)
+
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	charlie := newTestClient(t, server.URL)
+	regCharlie := charlie.post("/api/v1/auth/register", map[string]any{
+		"email": "charlie@example.com", "password": "password123", "display_name": "Charlie",
+	})
+	expectStatus(t, regCharlie, http.StatusCreated)
+	charlie.setCSRF(regCharlie)
+
+	course := alice.post("/api/v1/courses", map[string]any{"title": "Widget Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+
+	dashboard := bob.get("/api/v1/widgets/dashboard")
+	expectStatus(t, dashboard, http.StatusOK)
+	widgets, _ := dashboard.data["widgets"].([]any)
+	if len(widgets) != 1 {
+		t.Fatalf("expected one dashboard widget: %s", dashboard.raw)
+	}
+	widget := widgets[0].(map[string]any)
+	if widget["plugin_id"] != "widget-demo" || widget["widget_id"] != "study-summary" ||
+		widget["slot"] != "dashboard" {
+		t.Fatalf("unexpected dashboard widget: %s", dashboard.raw)
+	}
+	elements, _ := widget["elements"].([]any)
+	if len(elements) != 4 || !strings.Contains(elements[0].(map[string]any)["text"].(string), "Short focused") {
+		t.Fatalf("unexpected widget elements: %s", dashboard.raw)
+	}
+
+	courseWidgets := bob.get("/api/v1/courses/" + courseID + "/widgets")
+	expectStatus(t, courseWidgets, http.StatusOK)
+	items, _ := courseWidgets.data["widgets"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected one course widget: %s", courseWidgets.raw)
+	}
+	cw := items[0].(map[string]any)
+	cwElements, _ := cw["elements"].([]any)
+	if cw["widget_id"] != "course-context" || len(cwElements) != 4 ||
+		cwElements[1].(map[string]any)["value"] != "Widget Course" {
+		t.Fatalf("unexpected course widget: %s", courseWidgets.raw)
+	}
+	expectStatus(t, charlie.get("/api/v1/courses/"+courseID+"/widgets"), http.StatusForbidden)
+	missing := alice.get("/api/v1/courses/missing-course/widgets")
+	expectStatus(t, missing, http.StatusNotFound)
+	if code := errorCode(t, missing); code != "course_not_found" {
+		t.Fatalf("unexpected missing course code: %q", code)
+	}
+}
+
 func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	server, _ := newTestServer(t)
 	alice := newTestClient(t, server.URL)

@@ -6,6 +6,7 @@
   "nav": {
     "courses": "Cours",
     "admin": "Administration",
+    "account": "Mon compte",
     "logout": "Se déconnecter",
     "language": "Langue"
   },
@@ -41,7 +42,22 @@
     "newPassword": "Nouveau mot de passe",
     "resetSubmit": "Définir le nouveau mot de passe",
     "resetSuccess": "Mot de passe mis à jour. Vous pouvez maintenant vous connecter.",
-    "missingToken": "Le jeton de réinitialisation est absent du lien."
+    "missingToken": "Le jeton de réinitialisation est absent du lien.",
+    "mfaCode": "Code d'authentification",
+    "mfaSubmit": "Vérifier",
+    "ssoButton": "Se connecter avec {provider}"
+  },
+  "account": {
+    "title": "Mon compte",
+    "mfa": "Authentification à deux facteurs",
+    "mfaDisabled": "L'authentification à deux facteurs n'est pas activée.",
+    "setupMfa": "Configurer l'authentification à deux facteurs",
+    "mfaSetupHint": "Ajoutez ce secret à votre application d'authentification, puis saisissez un code généré.",
+    "secret": "Secret",
+    "code": "Code d'authentification",
+    "enableMfa": "Activer l'authentification à deux facteurs",
+    "mfaEnabled": "L'authentification à deux facteurs est activée.",
+    "disableMfa": "Désactiver l'authentification à deux facteurs"
   },
   "dashboard": {
     "title": "Cours",
@@ -338,6 +354,14 @@
     "discussion_not_found": "Discussion introuvable.",
     "post_not_found": "Réponse introuvable.",
     "event_not_found": "Événement introuvable.",
+    "rate_limited": "Trop de requêtes. Veuillez réessayer plus tard.",
+    "auth_invalid_mfa_code": "Code d'authentification invalide.",
+    "auth_mfa_challenge_invalid": "Le défi à deux facteurs est invalide ou expiré. Veuillez vous reconnecter.",
+    "auth_mfa_not_setup": "L'authentification à deux facteurs n'est pas configurée.",
+    "auth_mfa_already_enabled": "L'authentification à deux facteurs est déjà activée.",
+    "auth_mfa_required": "L'authentification à deux facteurs est requise.",
+    "auth_oidc_state_invalid": "État SSO invalide ou expiré. Veuillez réessayer.",
+    "auth_oidc_email_unverified": "Le fournisseur SSO n'a pas fourni d'adresse e-mail vérifiée.",
     "assignment_not_found": "Devoir introuvable.",
     "announcement_not_found": "Annonce introuvable.",
     "submission_not_found": "Remise introuvable.",

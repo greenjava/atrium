@@ -24,6 +24,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/totp"
 )
 
 // SessionCookieName is the name of the session cookie.
@@ -31,9 +32,15 @@ const SessionCookieName = "atrium_session"
 
 // Sentinel errors.
 var (
-	ErrInvalidCredentials = errors.New("identity: invalid credentials")
-	ErrInvalidSession     = errors.New("identity: invalid session")
-	ErrEmailTaken         = errors.New("identity: email already registered")
+	ErrInvalidCredentials  = errors.New("identity: invalid credentials")
+	ErrInvalidSession      = errors.New("identity: invalid session")
+	ErrEmailTaken          = errors.New("identity: email already registered")
+	ErrMFARequired         = errors.New("identity: MFA required")
+	ErrInvalidMFACode      = errors.New("identity: invalid MFA code")
+	ErrInvalidMFAChallenge = errors.New("identity: invalid MFA challenge")
+	ErrMFANotSetup         = errors.New("identity: MFA not set up")
+	ErrMFAAlreadyEnabled   = errors.New("identity: MFA already enabled")
+	ErrExternalEmail       = errors.New("identity: external identity has no verified email")
 )
 
 // ValidationError carries per-field validation messages.
@@ -66,9 +73,14 @@ func Migrations() []database.Migration {
 	if err != nil {
 		panic(fmt.Sprintf("identity: read migration 0002: %v", err))
 	}
+	third, err := migrationsFS.ReadFile("migrations/0003_mfa_sso.sql")
+	if err != nil {
+		panic(fmt.Sprintf("identity: read migration 0003: %v", err))
+	}
 	return []database.Migration{
 		{Module: "identity", Version: 1, Name: "init", SQL: string(first)},
 		{Module: "identity", Version: 2, Name: "password_resets", SQL: string(second)},
+		{Module: "identity", Version: 3, Name: "mfa_sso", SQL: string(third)},
 	}
 }
 
@@ -227,8 +239,52 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Session, erro
 	return session, nil
 }
 
-// Login verifies credentials and starts a session.
+// Login verifies credentials and starts a session. Accounts with MFA enabled
+// receive ErrMFARequired; HTTP clients should use LoginWithChallenge.
 func (s *Service) Login(ctx context.Context, email, password string) (Session, error) {
+	session, challenge, err := s.LoginWithChallenge(ctx, email, password)
+	if err != nil {
+		return Session{}, err
+	}
+	if challenge != "" {
+		return Session{}, ErrMFARequired
+	}
+	return session, nil
+}
+
+// LoginWithChallenge verifies credentials. If MFA is enabled it returns a
+// short-lived challenge token instead of a session.
+func (s *Service) LoginWithChallenge(ctx context.Context, email, password string) (Session, string, error) {
+	user, err := s.verifyCredentials(ctx, email, password)
+	if err != nil {
+		return Session{}, "", err
+	}
+	var enabled int
+	err = s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT enabled FROM user_mfa WHERE user_id = ?`), user.ID).Scan(&enabled)
+	if err == nil && enabled != 0 {
+		challenge, err := idgen.Token(32)
+		if err != nil {
+			return Session{}, "", err
+		}
+		now := s.now().UTC()
+		if _, err := s.db.ExecContext(ctx, s.db.Rebind(
+			`INSERT INTO mfa_challenges (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`),
+			hashCode(challenge), user.ID, now.Add(5*time.Minute).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano)); err != nil {
+			return Session{}, "", fmt.Errorf("identity: create MFA challenge: %w", err)
+		}
+		return Session{}, challenge, nil
+	}
+	if err != nil && !database.IsNoRows(err) {
+		return Session{}, "", fmt.Errorf("identity: check MFA state: %w", err)
+	}
+	session, err := s.createSession(ctx, user)
+	if err != nil {
+		return Session{}, "", err
+	}
+	return session, "", nil
+}
+
+func (s *Service) verifyCredentials(ctx context.Context, email, password string) (User, error) {
 	email = normalizeEmail(email)
 	var user User
 	var hash string
@@ -236,17 +292,207 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, e
 		`SELECT id, email, display_name, password_hash, created_at FROM users WHERE email = ?`), email).
 		Scan(&user.ID, &user.Email, &user.DisplayName, &hash, &user.CreatedAt)
 	if database.IsNoRows(err) {
-		// Perform a dummy comparison to reduce timing differences.
 		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
-		return Session{}, ErrInvalidCredentials
+		return User{}, ErrInvalidCredentials
 	}
 	if err != nil {
-		return Session{}, fmt.Errorf("identity: lookup user: %w", err)
+		return User{}, fmt.Errorf("identity: lookup user: %w", err)
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
-		return Session{}, ErrInvalidCredentials
+		return User{}, ErrInvalidCredentials
+	}
+	return user, nil
+}
+
+// VerifyMFA completes a password login challenge with a TOTP code.
+func (s *Service) VerifyMFA(ctx context.Context, challengeToken, code string) (Session, error) {
+	if strings.TrimSpace(challengeToken) == "" {
+		return Session{}, ErrInvalidMFAChallenge
+	}
+	tokenHash := hashCode(challengeToken)
+	var userID, expiresRaw string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT user_id, expires_at FROM mfa_challenges WHERE token_hash = ?`), tokenHash).Scan(&userID, &expiresRaw)
+	if database.IsNoRows(err) {
+		return Session{}, ErrInvalidMFAChallenge
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: lookup MFA challenge: %w", err)
+	}
+	expires, err := time.Parse(time.RFC3339Nano, expiresRaw)
+	if err != nil || !s.now().UTC().Before(expires) {
+		_, _ = s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM mfa_challenges WHERE token_hash = ?`), tokenHash)
+		return Session{}, ErrInvalidMFAChallenge
+	}
+	var secret string
+	var enabled int
+	err = s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT secret, enabled FROM user_mfa WHERE user_id = ?`), userID).Scan(&secret, &enabled)
+	if database.IsNoRows(err) || (err == nil && enabled == 0) {
+		return Session{}, ErrInvalidMFAChallenge
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("identity: lookup MFA secret: %w", err)
+	}
+	if !totp.Validate(secret, code, s.now()) {
+		return Session{}, ErrInvalidMFACode
+	}
+	user, err := s.FindByID(ctx, userID)
+	if err != nil {
+		return Session{}, err
+	}
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM mfa_challenges WHERE token_hash = ?`), tokenHash); err != nil {
+		return Session{}, fmt.Errorf("identity: delete MFA challenge: %w", err)
 	}
 	return s.createSession(ctx, user)
+}
+
+// MFAEnabled reports whether the user has enabled MFA.
+func (s *Service) MFAEnabled(ctx context.Context, userID string) (bool, error) {
+	var enabled int
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT enabled FROM user_mfa WHERE user_id = ?`), userID).Scan(&enabled)
+	if database.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("identity: check MFA: %w", err)
+	}
+	return enabled != 0, nil
+}
+
+// SetupMFA generates a TOTP secret pending verification via EnableMFA.
+func (s *Service) SetupMFA(ctx context.Context, userID, email string) (string, string, error) {
+	enabled, err := s.MFAEnabled(ctx, userID)
+	if err != nil {
+		return "", "", err
+	}
+	if enabled {
+		return "", "", ErrMFAAlreadyEnabled
+	}
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		return "", "", err
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO user_mfa (user_id, secret, enabled, created_at) VALUES (?, ?, 0, ?)
+		 ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, enabled = 0, created_at = excluded.created_at`),
+		userID, secret, now); err != nil {
+		return "", "", fmt.Errorf("identity: save MFA secret: %w", err)
+	}
+	return secret, totp.ProvisioningURI("Atrium", email, secret), nil
+}
+
+// EnableMFA verifies a TOTP code and enables MFA for the user.
+func (s *Service) EnableMFA(ctx context.Context, userID, code string) error {
+	var secret string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT secret FROM user_mfa WHERE user_id = ?`), userID).Scan(&secret)
+	if database.IsNoRows(err) {
+		return ErrMFANotSetup
+	}
+	if err != nil {
+		return fmt.Errorf("identity: lookup MFA secret: %w", err)
+	}
+	if !totp.Validate(secret, code, s.now()) {
+		return ErrInvalidMFACode
+	}
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(`UPDATE user_mfa SET enabled = 1 WHERE user_id = ?`), userID); err != nil {
+		return fmt.Errorf("identity: enable MFA: %w", err)
+	}
+	return nil
+}
+
+// DisableMFA disables MFA after checking the password and TOTP code.
+func (s *Service) DisableMFA(ctx context.Context, userID, password, code string) error {
+	var hash string
+	if err := s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT password_hash FROM users WHERE id = ?`), userID).Scan(&hash); err != nil {
+		return fmt.Errorf("identity: lookup user password: %w", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
+		return ErrInvalidCredentials
+	}
+	var secret string
+	var enabled int
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(`SELECT secret, enabled FROM user_mfa WHERE user_id = ?`), userID).Scan(&secret, &enabled)
+	if database.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("identity: lookup MFA secret: %w", err)
+	}
+	if enabled != 0 && !totp.Validate(secret, code, s.now()) {
+		return ErrInvalidMFACode
+	}
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(`DELETE FROM user_mfa WHERE user_id = ?`), userID); err != nil {
+		return fmt.Errorf("identity: disable MFA: %w", err)
+	}
+	return nil
+}
+
+// LoginWithExternalIdentity signs in (or provisions) a user from an OIDC/SAML
+// identity assertion.
+func (s *Service) LoginWithExternalIdentity(ctx context.Context, provider, subject, rawEmail, displayName string, emailVerified bool) (Session, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	subject = strings.TrimSpace(subject)
+	if provider == "" || subject == "" {
+		return Session{}, ErrExternalEmail
+	}
+	var userID string
+	err := s.db.QueryRowContext(ctx, s.db.Rebind(
+		`SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?`), provider, subject).Scan(&userID)
+	if err == nil {
+		user, err := s.FindByID(ctx, userID)
+		if err != nil {
+			return Session{}, err
+		}
+		return s.createSession(ctx, user)
+	}
+	if !database.IsNoRows(err) {
+		return Session{}, fmt.Errorf("identity: lookup external identity: %w", err)
+	}
+	email := normalizeEmail(rawEmail)
+	if !emailVerified || validateEmail(email) != nil {
+		return Session{}, ErrExternalEmail
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = strings.Split(email, "@")[0]
+	}
+	if len([]rune(displayName)) > 100 {
+		displayName = string([]rune(displayName)[:100])
+	}
+	ref, err := s.FindByEmail(ctx, email)
+	var session Session
+	switch {
+	case errors.Is(err, directory.ErrUserNotFound):
+		randomPassword, tokenErr := idgen.Token(24)
+		if tokenErr != nil {
+			return Session{}, tokenErr
+		}
+		session, err = s.Register(ctx, RegisterInput{Email: email, Password: randomPassword, DisplayName: displayName})
+		if err != nil {
+			return Session{}, err
+		}
+		userID = session.User.ID
+	case err != nil:
+		return Session{}, err
+	default:
+		userID = ref.ID
+		user, err := s.FindByID(ctx, userID)
+		if err != nil {
+			return Session{}, err
+		}
+		session, err = s.createSession(ctx, user)
+		if err != nil {
+			return Session{}, err
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, s.db.Rebind(
+		`INSERT INTO user_identities (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (provider, subject) DO NOTHING`),
+		provider, subject, userID, email, s.now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return Session{}, fmt.Errorf("identity: link external identity: %w", err)
+	}
+	return session, nil
 }
 
 // Authenticate resolves a raw session token.

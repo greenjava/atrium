@@ -27,12 +27,17 @@ func (h *Handler) RegisterPublicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	mux.HandleFunc("POST /api/v1/auth/password/forgot", h.forgotPassword)
 	mux.HandleFunc("POST /api/v1/auth/password/reset", h.resetPassword)
+	mux.HandleFunc("POST /api/v1/auth/mfa/verify", h.verifyMFA)
 }
 
 // RegisterProtectedRoutes registers authenticated auth routes wrapped with mw.
 func (h *Handler) RegisterProtectedRoutes(mux *http.ServeMux, mw func(http.Handler) http.Handler) {
 	mux.Handle("POST /api/v1/auth/logout", mw(http.HandlerFunc(h.logout)))
 	mux.Handle("GET /api/v1/auth/me", mw(http.HandlerFunc(h.me)))
+	mux.Handle("GET /api/v1/auth/mfa", mw(http.HandlerFunc(h.mfaStatus)))
+	mux.Handle("POST /api/v1/auth/mfa/setup", mw(http.HandlerFunc(h.mfaSetup)))
+	mux.Handle("POST /api/v1/auth/mfa/enable", mw(http.HandlerFunc(h.mfaEnable)))
+	mux.Handle("POST /api/v1/auth/mfa/disable", mw(http.HandlerFunc(h.mfaDisable)))
 }
 
 type credentialsRequest struct {
@@ -71,7 +76,35 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.decodeError(w, err)
 		return
 	}
-	session, err := h.svc.Login(r.Context(), req.Email, req.Password)
+	session, challenge, err := h.svc.LoginWithChallenge(r.Context(), req.Email, req.Password)
+	if err != nil {
+		h.serviceError(w, err)
+		return
+	}
+	if challenge != "" {
+		httpapi.JSON(w, http.StatusOK, map[string]any{
+			"mfa_required":    true,
+			"challenge_token": challenge,
+		})
+		return
+	}
+	h.setSessionCookie(w, session)
+	httpapi.JSON(w, http.StatusOK, map[string]any{
+		"user":       session.User,
+		"csrf_token": session.CSRFToken,
+	})
+}
+
+func (h *Handler) verifyMFA(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChallengeToken string `json:"challenge_token"`
+		Code           string `json:"code"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		h.decodeError(w, err)
+		return
+	}
+	session, err := h.svc.VerifyMFA(r.Context(), req.ChallengeToken, req.Code)
 	if err != nil {
 		h.serviceError(w, err)
 		return
@@ -81,6 +114,75 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		"user":       session.User,
 		"csrf_token": session.CSRFToken,
 	})
+}
+
+func (h *Handler) mfaStatus(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	enabled, err := h.svc.MFAEnabled(r.Context(), p.UserID)
+	if err != nil {
+		httpapi.Internal(w)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+func (h *Handler) mfaSetup(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	secret, uri, err := h.svc.SetupMFA(r.Context(), p.UserID, p.Email)
+	if err != nil {
+		h.serviceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"secret": secret, "otpauth_url": uri})
+}
+
+func (h *Handler) mfaEnable(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		h.decodeError(w, err)
+		return
+	}
+	if err := h.svc.EnableMFA(r.Context(), p.UserID, req.Code); err != nil {
+		h.serviceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
+}
+
+func (h *Handler) mfaDisable(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+		Code     string `json:"code"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		h.decodeError(w, err)
+		return
+	}
+	if err := h.svc.DisableMFA(r.Context(), p.UserID, req.Password, req.Code); err != nil {
+		h.serviceError(w, err)
+		return
+	}
+	httpapi.NoContent(w)
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
@@ -144,14 +246,18 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, session Session) {
+	setSessionCookie(w, session, h.sessionTTL, h.secure)
+}
+
+func setSessionCookie(w http.ResponseWriter, session Session, ttl time.Duration, secure bool) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is configurable for local HTTP development
 		Name:     SessionCookieName,
 		Value:    session.Token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   h.secure,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(h.sessionTTL.Seconds()),
+		MaxAge:   int(ttl.Seconds()),
 	})
 }
 
@@ -186,6 +292,16 @@ func (h *Handler) serviceError(w http.ResponseWriter, err error) {
 		httpapi.Unauthorized(w, "auth.invalid_credentials", "Invalid email or password")
 	case errors.Is(err, ErrInvalidSession):
 		httpapi.Unauthorized(w, "auth.invalid_session", "Session is invalid or expired")
+	case errors.Is(err, ErrInvalidMFACode):
+		httpapi.Unauthorized(w, "auth.invalid_mfa_code", "Invalid authentication code")
+	case errors.Is(err, ErrInvalidMFAChallenge):
+		httpapi.Unauthorized(w, "auth.mfa_challenge_invalid", "MFA challenge is invalid or expired")
+	case errors.Is(err, ErrMFANotSetup):
+		httpapi.BadRequest(w, "auth.mfa_not_setup", "MFA is not set up", nil)
+	case errors.Is(err, ErrMFAAlreadyEnabled):
+		httpapi.Conflict(w, "auth.mfa_already_enabled", "MFA is already enabled", nil)
+	case errors.Is(err, ErrMFARequired):
+		httpapi.Unauthorized(w, "auth.mfa_required", "Multi-factor authentication required")
 	default:
 		httpapi.Internal(w)
 	}

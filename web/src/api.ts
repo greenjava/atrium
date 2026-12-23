@@ -12,8 +12,25 @@ export interface MeResponse {
 }
 
 export interface AuthResponse {
-  user: User;
-  csrf_token: string;
+  user?: User;
+  csrf_token?: string;
+  mfa_required?: boolean;
+  challenge_token?: string;
+}
+
+export interface AuthProviders {
+  oidc_enabled: boolean;
+  oidc_label?: string;
+  oidc_login_url?: string;
+}
+
+export interface MFAStatus {
+  enabled: boolean;
+}
+
+export interface MFASetup {
+  secret: string;
+  otpauth_url: string;
 }
 
 export interface ModuleManifest {
@@ -507,6 +524,19 @@ export const api = {
       body: { token, password },
       skipUnauthorized: true,
     }),
+  verifyMFA: (challengeToken: string, code: string) =>
+    request<AuthResponse>('/auth/mfa/verify', {
+      method: 'POST',
+      body: { challenge_token: challengeToken, code },
+      skipUnauthorized: true,
+    }),
+  authProviders: () => request<AuthProviders>('/auth/providers', { skipUnauthorized: true }),
+  mfaStatus: () => request<MFAStatus>('/auth/mfa'),
+  setupMFA: () => request<MFASetup>('/auth/mfa/setup', { method: 'POST' }),
+  enableMFA: (code: string) =>
+    request<void>('/auth/mfa/enable', { method: 'POST', body: { code } }),
+  disableMFA: (password: string, code: string) =>
+    request<void>('/auth/mfa/disable', { method: 'POST', body: { password, code } }),
   listCourses: () => request<{ courses: CourseSummary[] }>('/courses'),
   getCourse: (id: string) => request<CourseDetail>(`/courses/${id}`),
   createCourse: (input: { title: string; summary: string }) =>

@@ -21,6 +21,7 @@ import (
 
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
+	"github.com/jwaechter/atrium/internal/platform/totp"
 )
 
 type response struct {
@@ -207,6 +208,11 @@ func newTestServerWithPlugins(t *testing.T, pluginNames ...string) (*httptest.Se
 
 func newTestServerWithPluginsAndMailer(t *testing.T, mailClient mailer.Mailer, pluginNames ...string) (*httptest.Server, *App) {
 	t.Helper()
+	return newTestServerWithConfig(t, mailClient, nil, pluginNames...)
+}
+
+func newTestServerWithConfig(t *testing.T, mailClient mailer.Mailer, mutate func(*config.Config), pluginNames ...string) (*httptest.Server, *App) {
+	t.Helper()
 	pluginsDir := filepath.Join(t.TempDir(), "plugins")
 	if len(pluginNames) > 0 {
 		if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
@@ -235,6 +241,11 @@ func newTestServerWithPluginsAndMailer(t *testing.T, mailClient mailer.Mailer, p
 		SMTPPort:      587,
 		SMTPFrom:      "no-reply@example.test",
 		PublicURL:     "http://localhost:8080",
+		OIDCLabel:     "SSO",
+		AuthRateLimit: 60,
+	}
+	if mutate != nil {
+		mutate(&cfg)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	application, err := NewWithMailer(context.Background(), cfg, logger, mailClient)
@@ -1770,6 +1781,121 @@ func TestForumsAndCalendarFlow(t *testing.T) {
 		}
 	}
 	_ = bobID
+}
+
+func TestMFAFlow(t *testing.T) {
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	providers := alice.get("/api/v1/auth/providers")
+	expectStatus(t, providers, http.StatusOK)
+	if providers.data["oidc_enabled"] != false {
+		t.Fatalf("expected OIDC disabled: %s", providers.raw)
+	}
+
+	status := alice.get("/api/v1/auth/mfa")
+	expectStatus(t, status, http.StatusOK)
+	if status.data["enabled"] != false {
+		t.Fatalf("unexpected MFA status: %s", status.raw)
+	}
+	setup := alice.post("/api/v1/auth/mfa/setup", map[string]any{})
+	expectStatus(t, setup, http.StatusOK)
+	secret, _ := setup.data["secret"].(string)
+	if secret == "" || !strings.HasPrefix(setup.data["otpauth_url"].(string), "otpauth://") {
+		t.Fatalf("unexpected setup response: %s", setup.raw)
+	}
+	expectStatus(t, alice.post("/api/v1/auth/mfa/enable", map[string]any{"code": "000000"}), http.StatusUnauthorized)
+	code, err := totp.Code(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, alice.post("/api/v1/auth/mfa/enable", map[string]any{"code": code}), http.StatusNoContent)
+	status = alice.get("/api/v1/auth/mfa")
+	expectStatus(t, status, http.StatusOK)
+	if status.data["enabled"] != true {
+		t.Fatalf("unexpected MFA status: %s", status.raw)
+	}
+
+	// Logging in now returns a challenge instead of a session.
+	second := newTestClient(t, server.URL)
+	login := second.post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "password123",
+	})
+	expectStatus(t, login, http.StatusOK)
+	if login.data["mfa_required"] != true || login.data["challenge_token"] == "" {
+		t.Fatalf("expected MFA challenge: %s", login.raw)
+	}
+	if login.data["user"] != nil {
+		t.Fatalf("challenge response must not expose user session: %s", login.raw)
+	}
+	expectStatus(t, second.get("/api/v1/auth/me"), http.StatusUnauthorized)
+	challenge, _ := login.data["challenge_token"].(string)
+	verify := second.post("/api/v1/auth/mfa/verify", map[string]any{
+		"challenge_token": challenge, "code": "000000",
+	})
+	expectStatus(t, verify, http.StatusUnauthorized)
+	if errorCode(t, verify) != "auth.invalid_mfa_code" {
+		t.Fatalf("unexpected error code: %s", verify.raw)
+	}
+	verify = second.post("/api/v1/auth/mfa/verify", map[string]any{
+		"challenge_token": challenge, "code": code,
+	})
+	expectStatus(t, verify, http.StatusOK)
+	second.setCSRF(verify)
+	expectStatus(t, second.get("/api/v1/auth/me"), http.StatusOK)
+
+	// Disable MFA with password and a fresh code.
+	disable := second.post("/api/v1/auth/mfa/disable", map[string]any{
+		"password": "password123", "code": code,
+	})
+	expectStatus(t, disable, http.StatusNoContent)
+	status = second.get("/api/v1/auth/mfa")
+	expectStatus(t, status, http.StatusOK)
+	if status.data["enabled"] != false {
+		t.Fatalf("expected MFA disabled: %s", status.raw)
+	}
+	fresh := newTestClient(t, server.URL)
+	direct := fresh.post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "password123",
+	})
+	expectStatus(t, direct, http.StatusOK)
+	if direct.data["user"] == nil || direct.data["mfa_required"] != nil {
+		t.Fatalf("expected direct login after disabling MFA: %s", direct.raw)
+	}
+}
+
+func TestAuthRateLimitFlow(t *testing.T) {
+	server, _ := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.AuthRateLimit = 3
+	})
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+
+	for range 2 {
+		resp := alice.post("/api/v1/auth/login", map[string]any{
+			"email": "alice@example.com", "password": "wrong-password",
+		})
+		expectStatus(t, resp, http.StatusUnauthorized)
+	}
+	limited := alice.post("/api/v1/auth/login", map[string]any{
+		"email": "alice@example.com", "password": "password123",
+	})
+	expectStatus(t, limited, http.StatusTooManyRequests)
+	if errorCode(t, limited) != "rate_limited" {
+		t.Fatalf("unexpected rate limit response: %s", limited.raw)
+	}
+	// Session lookups and non-auth routes are exempt from the limiter.
+	expectStatus(t, alice.get("/api/v1/auth/me"), http.StatusOK)
+	expectStatus(t, alice.get("/api/v1/courses"), http.StatusOK)
 }
 
 func ptr(s string) *string { return &s }

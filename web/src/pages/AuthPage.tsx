@@ -1,10 +1,10 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { type ApiError, api } from '../api';
+import { type ApiError, type AuthProviders, api } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { useI18n } from '../i18n';
 
-type Mode = 'login' | 'register' | 'forgot';
+type Mode = 'login' | 'register' | 'forgot' | 'mfa';
 
 export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<void> }) {
   const { t } = useI18n();
@@ -17,19 +17,38 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [forgotSent, setForgotSent] = useState(false);
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [providers, setProviders] = useState<AuthProviders | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api
+      .authProviders()
+      .then(setProviders)
+      .catch(() => setProviders(null));
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'forgot') {
+      if (mode === 'mfa') {
+        await api.verifyMFA(mfaToken, mfaCode);
+        await onAuthenticated();
+      } else if (mode === 'forgot') {
         await api.forgotPassword(email);
         setForgotSent(true);
       } else if (mode === 'login') {
-        await api.login({ email, password });
-        await onAuthenticated();
+        const result = await api.login({ email, password });
+        if (result.mfa_required && result.challenge_token) {
+          setMfaToken(result.challenge_token);
+          setMfaCode('');
+          setMode('mfa');
+        } else {
+          await onAuthenticated();
+        }
       } else {
         await api.register({
           email,
@@ -64,7 +83,7 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
             <p className="muted">{t('app.tagline')}</p>
           </div>
         </div>
-        {mode !== 'forgot' ? (
+        {mode !== 'forgot' && mode !== 'mfa' ? (
           <div className="tabs" role="tablist" aria-label={t('auth.welcome')}>
             <button
               type="button"
@@ -100,7 +119,32 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
         ) : (
           <form className="form" onSubmit={submit}>
             <ErrorMessage error={error} />
-            {mode === 'register' && inviteToken && <p className="hint">{t('auth.inviteHint')}</p>}
+            {mode === 'mfa' && (
+              <label className="field">
+                <span>{t('auth.mfaCode')}</span>
+                <input
+                  required
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                />
+              </label>
+            )}
+            {mode === 'register' && <p className="hint">{t('auth.inviteHint')}</p>}
+            {mode !== 'mfa' && (
+              <label className="field">
+                <span>{t('auth.email')}</span>
+                <input
+                  required
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
+            )}
             {mode === 'register' && (
               <label className="field">
                 <span>{t('auth.displayName')}</span>
@@ -113,17 +157,7 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
                 />
               </label>
             )}
-            <label className="field">
-              <span>{t('auth.email')}</span>
-              <input
-                required
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </label>
-            {mode !== 'forgot' && (
+            {(mode === 'login' || mode === 'register') && (
               <label className="field">
                 <span>{t('auth.password')}</span>
                 <input
@@ -143,15 +177,33 @@ export function AuthPage({ onAuthenticated }: { onAuthenticated: () => Promise<v
                 ? t('auth.loginSubmit')
                 : mode === 'register'
                   ? t('auth.registerSubmit')
-                  : t('auth.forgotSubmit')}
+                  : mode === 'mfa'
+                    ? t('auth.mfaSubmit')
+                    : t('auth.forgotSubmit')}
             </button>
+            {mode === 'login' && providers?.oidc_enabled && (
+              <a
+                className="btn btn-ghost btn-block"
+                href={providers.oidc_login_url ?? '/api/v1/auth/oidc/login'}
+              >
+                {t('auth.ssoButton', { provider: providers.oidc_label ?? 'SSO' })}
+              </a>
+            )}
             {mode === 'login' && (
               <button type="button" className="link-button" onClick={() => switchMode('forgot')}>
                 {t('auth.forgotLink')}
               </button>
             )}
-            {mode === 'forgot' && (
-              <button type="button" className="link-button" onClick={() => switchMode('login')}>
+            {(mode === 'forgot' || mode === 'mfa') && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setMfaToken('');
+                  setMfaCode('');
+                  switchMode('login');
+                }}
+              >
                 {t('auth.backToLogin')}
               </button>
             )}

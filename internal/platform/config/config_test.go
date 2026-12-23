@@ -18,6 +18,13 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("ATRIUM_PLUGIN_DATA_DIR", "")
 	t.Setenv("ATRIUM_PLUGIN_TIMEOUT_MS", "")
 	t.Setenv("ATRIUM_FILES_DIR", "")
+	t.Setenv("ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "")
+	t.Setenv("ATRIUM_TRUST_PROXY", "")
+	t.Setenv("ATRIUM_OIDC_ISSUER", "")
+	t.Setenv("ATRIUM_OIDC_CLIENT_ID", "")
+	t.Setenv("ATRIUM_OIDC_CLIENT_SECRET", "")
+	t.Setenv("ATRIUM_OIDC_REDIRECT_URL", "")
+	t.Setenv("ATRIUM_OIDC_LABEL", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -44,6 +51,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SMTPHost != "" || cfg.SMTPPort != 587 || cfg.SMTPFrom != "no-reply@localhost" ||
 		cfg.PublicURL != "http://localhost:8080" {
 		t.Fatalf("unexpected mail defaults: %+v", cfg)
+	}
+	if cfg.AuthRateLimit != 60 || cfg.TrustProxy || cfg.OIDCLabel != "SSO" || cfg.OIDCIssuer != "" {
+		t.Fatalf("unexpected auth defaults: %+v", cfg)
 	}
 }
 
@@ -75,6 +85,13 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("ATRIUM_SMTP_PASSWORD", "secret")
 	t.Setenv("ATRIUM_SMTP_FROM", "atrium@example.com")
 	t.Setenv("ATRIUM_PUBLIC_URL", "https://lms.example.com")
+	t.Setenv("ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "120")
+	t.Setenv("ATRIUM_TRUST_PROXY", "true")
+	t.Setenv("ATRIUM_OIDC_ISSUER", "https://idp.example.com")
+	t.Setenv("ATRIUM_OIDC_CLIENT_ID", "atrium")
+	t.Setenv("ATRIUM_OIDC_CLIENT_SECRET", "oidc-secret")
+	t.Setenv("ATRIUM_OIDC_REDIRECT_URL", "https://lms.example.com/api/v1/auth/oidc/callback")
+	t.Setenv("ATRIUM_OIDC_LABEL", "ENT")
 
 	cfg, err := Load()
 	if err != nil {
@@ -102,6 +119,11 @@ func TestLoadOverrides(t *testing.T) {
 		cfg.PublicURL != "https://lms.example.com" {
 		t.Fatalf("unexpected mail overrides: %+v", cfg)
 	}
+	if cfg.AuthRateLimit != 120 || !cfg.TrustProxy || cfg.OIDCIssuer != "https://idp.example.com" ||
+		cfg.OIDCClientID != "atrium" || cfg.OIDCClientSecret != "oidc-secret" ||
+		cfg.OIDCRedirectURL != "https://lms.example.com/api/v1/auth/oidc/callback" || cfg.OIDCLabel != "ENT" {
+		t.Fatalf("unexpected auth overrides: %+v", cfg)
+	}
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -125,6 +147,10 @@ func TestLoadErrors(t *testing.T) {
 		{"bad image thumb", "ATRIUM_IMAGE_THUMBNAIL_DIMENSION", "abc"},
 		{"bad smtp port", "ATRIUM_SMTP_PORT", "0"},
 		{"bad public url", "ATRIUM_PUBLIC_URL", "ftp://example.com"},
+		{"bad rate limit", "ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "abc"},
+		{"negative rate limit", "ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", "-1"},
+		{"bad trust proxy", "ATRIUM_TRUST_PROXY", "maybe"},
+		{"bad oidc issuer", "ATRIUM_OIDC_ISSUER", "idp.example.com"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,6 +180,10 @@ func TestValidate(t *testing.T) {
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "", PluginDataDir: "d", PluginTimeout: time.Second},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "", PluginTimeout: time.Second},
 		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: 0},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, AuthRateLimit: -1},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCIssuer: "idp.example.com", OIDCClientID: "c"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCIssuer: "https://idp.example.com"},
+		{Addr: ":8080", DBDriver: "sqlite", DBDSN: "x.db", BcryptCost: 10, SessionTTL: time.Hour, PluginsDir: "p", PluginDataDir: "d", PluginTimeout: time.Second, OIDCRedirectURL: "ftp://callback"},
 	}
 	for i, cfg := range invalid {
 		if err := cfg.Validate(); err == nil {

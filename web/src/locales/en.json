@@ -6,6 +6,7 @@
   "nav": {
     "courses": "Courses",
     "admin": "Administration",
+    "account": "My account",
     "logout": "Sign out",
     "language": "Language"
   },
@@ -41,7 +42,22 @@
     "newPassword": "New password",
     "resetSubmit": "Set new password",
     "resetSuccess": "Password updated. You can now sign in.",
-    "missingToken": "The reset token is missing from the link."
+    "missingToken": "The reset token is missing from the link.",
+    "mfaCode": "Authentication code",
+    "mfaSubmit": "Verify",
+    "ssoButton": "Sign in with {provider}"
+  },
+  "account": {
+    "title": "My account",
+    "mfa": "Two-factor authentication",
+    "mfaDisabled": "Two-factor authentication is not enabled.",
+    "setupMfa": "Set up two-factor authentication",
+    "mfaSetupHint": "Add this secret to your authenticator app, then enter a generated code.",
+    "secret": "Secret",
+    "code": "Authentication code",
+    "enableMfa": "Enable two-factor authentication",
+    "mfaEnabled": "Two-factor authentication is enabled.",
+    "disableMfa": "Disable two-factor authentication"
   },
   "dashboard": {
     "title": "Courses",
@@ -338,6 +354,14 @@
     "discussion_not_found": "Discussion not found.",
     "post_not_found": "Post not found.",
     "event_not_found": "Event not found.",
+    "rate_limited": "Too many requests. Please try again later.",
+    "auth_invalid_mfa_code": "Invalid authentication code.",
+    "auth_mfa_challenge_invalid": "The two-factor challenge is invalid or expired. Please sign in again.",
+    "auth_mfa_not_setup": "Two-factor authentication is not set up.",
+    "auth_mfa_already_enabled": "Two-factor authentication is already enabled.",
+    "auth_mfa_required": "Two-factor authentication is required.",
+    "auth_oidc_state_invalid": "Invalid or expired SSO state. Please try again.",
+    "auth_oidc_email_unverified": "The SSO provider did not supply a verified email address.",
     "assignment_not_found": "Assignment not found.",
     "announcement_not_found": "Announcement not found.",
     "submission_not_found": "Submission not found.",

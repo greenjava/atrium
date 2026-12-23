@@ -14,6 +14,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/testutil"
+	"github.com/jwaechter/atrium/internal/platform/totp"
 )
 
 type fakeProvisioner struct {
@@ -414,5 +415,99 @@ func TestRegisterWithInvitation(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("failed invitation registration should not leave a user, count=%d", count)
+	}
+}
+
+func TestMFALifecycle(t *testing.T) {
+	db := testutil.DB(t, Migrations()...)
+	svc := NewService(db, &fakeProvisioner{}, 4, time.Hour, nil, nil, "")
+	ctx := context.Background()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	session, err := svc.Register(ctx, RegisterInput{Email: "mfa@example.com", Password: "password123", DisplayName: "MFA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableMFA(ctx, session.User.ID, "123456"); !errors.Is(err, ErrMFANotSetup) {
+		t.Fatalf("expected ErrMFANotSetup, got %v", err)
+	}
+	secret, uri, err := svc.SetupMFA(ctx, session.User.ID, session.User.Email)
+	if err != nil || secret == "" || !strings.Contains(uri, "otpauth://") {
+		t.Fatalf("SetupMFA: %q %q %v", secret, uri, err)
+	}
+	code, err := totp.Code(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableMFA(ctx, session.User.ID, "000000"); !errors.Is(err, ErrInvalidMFACode) {
+		t.Fatalf("expected ErrInvalidMFACode, got %v", err)
+	}
+	if err := svc.EnableMFA(ctx, session.User.ID, code); err != nil {
+		t.Fatalf("EnableMFA: %v", err)
+	}
+	if _, _, err := svc.SetupMFA(ctx, session.User.ID, session.User.Email); !errors.Is(err, ErrMFAAlreadyEnabled) {
+		t.Fatalf("expected ErrMFAAlreadyEnabled, got %v", err)
+	}
+	if _, err := svc.Login(ctx, "mfa@example.com", "password123"); !errors.Is(err, ErrMFARequired) {
+		t.Fatalf("expected ErrMFARequired, got %v", err)
+	}
+	_, challenge, err := svc.LoginWithChallenge(ctx, "mfa@example.com", "password123")
+	if err != nil || challenge == "" {
+		t.Fatalf("LoginWithChallenge: challenge=%q err=%v", challenge, err)
+	}
+	if _, err := svc.VerifyMFA(ctx, challenge, "000000"); !errors.Is(err, ErrInvalidMFACode) {
+		t.Fatalf("expected ErrInvalidMFACode, got %v", err)
+	}
+	mfaSession, err := svc.VerifyMFA(ctx, challenge, code)
+	if err != nil || mfaSession.User.ID != session.User.ID {
+		t.Fatalf("VerifyMFA: %+v err=%v", mfaSession, err)
+	}
+	if _, err := svc.VerifyMFA(ctx, challenge, code); !errors.Is(err, ErrInvalidMFAChallenge) {
+		t.Fatalf("challenge should be single-use, got %v", err)
+	}
+	if err := svc.DisableMFA(ctx, session.User.ID, "wrong-password", code); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
+	}
+	if err := svc.DisableMFA(ctx, session.User.ID, "password123", "000000"); !errors.Is(err, ErrInvalidMFACode) {
+		t.Fatalf("expected ErrInvalidMFACode, got %v", err)
+	}
+	if err := svc.DisableMFA(ctx, session.User.ID, "password123", code); err != nil {
+		t.Fatalf("DisableMFA: %v", err)
+	}
+	if enabled, err := svc.MFAEnabled(ctx, session.User.ID); err != nil || enabled {
+		t.Fatalf("MFA should be disabled: %v %v", enabled, err)
+	}
+	if _, err := svc.Login(ctx, "mfa@example.com", "password123"); err != nil {
+		t.Fatalf("login without MFA failed: %v", err)
+	}
+}
+
+func TestLoginWithExternalIdentity(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	ctx := context.Background()
+
+	if _, err := svc.LoginWithExternalIdentity(ctx, "oidc", "sub-1", "ext@example.com", "External", false); !errors.Is(err, ErrExternalEmail) {
+		t.Fatalf("expected ErrExternalEmail, got %v", err)
+	}
+	session, err := svc.LoginWithExternalIdentity(ctx, "oidc", "sub-1", "ext@example.com", "External User", true)
+	if err != nil {
+		t.Fatalf("first external login: %v", err)
+	}
+	if session.User.Email != "ext@example.com" || session.User.DisplayName != "External User" {
+		t.Fatalf("unexpected user: %+v", session.User)
+	}
+	again, err := svc.LoginWithExternalIdentity(ctx, "oidc", "sub-1", "changed@example.com", "Other", true)
+	if err != nil || again.User.ID != session.User.ID {
+		t.Fatalf("same subject should resolve same user: %+v err=%v", again.User, err)
+	}
+	// Existing local account can be linked by verified email.
+	local, err := svc.Register(ctx, RegisterInput{Email: "local@example.com", Password: "password123", DisplayName: "Local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := svc.LoginWithExternalIdentity(ctx, "oidc", "sub-2", "LOCAL@example.com", "Local SSO", true)
+	if err != nil || linked.User.ID != local.User.ID {
+		t.Fatalf("existing email should link: %+v err=%v", linked.User, err)
 	}
 }

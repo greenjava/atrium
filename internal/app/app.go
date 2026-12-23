@@ -164,6 +164,18 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	recorder := &eventRecorder{audit: auditSvc, plugins: pluginRuntime, logger: logger}
 	orgsSvc := orgs.NewService(db, recorder)
 	identitySvc := identity.NewService(db, orgsSvc, cfg.BcryptCost, cfg.SessionTTL, recorder, mailClient, cfg.PublicURL)
+	var oidcHandler *identity.OIDCHandler
+	if cfg.OIDCIssuer != "" {
+		oidcHandler, err = identity.NewOIDCHandler(ctx, identitySvc, identity.OIDCOptions{
+			Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+			RedirectURL: cfg.OIDCRedirectURL,
+		}, cfg.PublicURL, cfg.CookieSecure, cfg.SessionTTL)
+		if err != nil {
+			_ = pluginRuntime.Close(context.WithoutCancel(ctx))
+			_ = db.Close()
+			return nil, err
+		}
+	}
 	coursesSvc := courses.NewService(db, identitySvc, orgsSvc, recorder, fileStore, courses.ImageOptions{
 		MaxDimension:       cfg.ImageMaxDim,
 		ThumbnailDimension: cfg.ImageThumbDim,
@@ -213,6 +225,14 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	mux.HandleFunc("GET /api/v1/meta", a.meta)
 	identityHandler.RegisterPublicRoutes(mux)
 	identityHandler.RegisterProtectedRoutes(mux, a.requireAuth)
+	if oidcHandler != nil {
+		oidcHandler.RegisterRoutes(mux)
+		identity.RegisterProviderRoute(mux, identity.ProviderInfo{
+			OIDCEnabled: true, OIDCLabel: cfg.OIDCLabel, OIDCLogin: "/api/v1/auth/oidc/login",
+		})
+	} else {
+		identity.RegisterProviderRoute(mux, identity.ProviderInfo{OIDCEnabled: false})
+	}
 	orgsHandler.RegisterRoutes(mux, a.requireAuth)
 	coursesHandler.RegisterRoutes(mux, a.requireAuth)
 	auditHandler.RegisterRoutes(mux, a.requireAuth)
@@ -235,6 +255,8 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		httpapi.Recoverer(logger),
 		httpapi.SecurityHeaders,
 	)
+	limiter := httpapi.NewRateLimiter(cfg.AuthRateLimit, time.Minute)
+	a.Handler = httpapi.RateLimitMiddleware(limiter, cfg.TrustProxy, a.Handler)
 	return a, nil
 }
 

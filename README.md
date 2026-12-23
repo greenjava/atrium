@@ -8,6 +8,7 @@ The first milestone implements the core platform:
 
 - user accounts, cookie sessions, CSRF protection and bcrypt passwords;
 - password reset by email, member invitations and transactional emails (SMTP or log mailer);
+- TOTP two-factor authentication, OpenID Connect single sign-on and per-IP auth rate limiting;
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, file attachments, grades and feedback;
@@ -108,7 +109,24 @@ any Make test target) before running direct `go build` / `go test` commands or
 | `ATRIUM_SMTP_USERNAME` | — | SMTP username (optional) |
 | `ATRIUM_SMTP_PASSWORD` | — | SMTP password (optional) |
 | `ATRIUM_SMTP_FROM` | `no-reply@localhost` | Sender address |
-| `ATRIUM_PUBLIC_URL` | `http://localhost:8080` | Public base URL used in email links |
+| `ATRIUM_PUBLIC_URL` | `http://localhost:8080` | Public base URL used in email links and OIDC redirects |
+| `ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Per-IP limit on auth mutations (`0` disables limiting) |
+| `ATRIUM_TRUST_PROXY` | `false` | Use the first `X-Forwarded-For` address for rate limiting (enable only behind a trusted proxy) |
+| `ATRIUM_OIDC_ISSUER` | — | OIDC issuer URL; enables SSO login when set |
+| `ATRIUM_OIDC_CLIENT_ID` | — | OIDC client ID (required with issuer) |
+| `ATRIUM_OIDC_CLIENT_SECRET` | — | OIDC client secret (optional for public clients) |
+| `ATRIUM_OIDC_REDIRECT_URL` | `$PUBLIC_URL/api/v1/auth/oidc/callback` | OIDC redirect URI registered with the provider |
+| `ATRIUM_OIDC_LABEL` | `SSO` | Label of the SSO button on the sign-in page |
+
+### Single sign-on (OIDC)
+
+Set `ATRIUM_OIDC_ISSUER`, `ATRIUM_OIDC_CLIENT_ID`, `ATRIUM_OIDC_CLIENT_SECRET`
+and, if needed, `ATRIUM_OIDC_REDIRECT_URL`. Atrium discovers the provider
+configuration, redirects users to the authorization endpoint with state and
+nonce protection, verifies the ID token, and links or provisions a local
+account by verified email. Without configuration the sign-in page only shows
+local and invite flows. Users can enable TOTP two-factor authentication from
+**My account** (`/account`).
 
 Commands:
 
@@ -279,8 +297,9 @@ risk; they do not replace code review for security and business logic.
 
 - Single organization per instance (`org_default`); the schema already carries
   `org_id` for future multi-organization support.
-- No email verification, login rate limiting, MFA or generic file uploads
-  yet; sessions live in the database and expire after 30 days by default.
+- No email verification or generic file uploads yet; sessions live in the
+  database and expire after 30 days by default. TOTP MFA and OIDC SSO are
+  supported; SAML, SCIM and per-account recovery codes are not implemented yet.
   Transactional emails (password reset, invitations) use SMTP when configured,
   otherwise they are logged to stderr for local development. Invitations are
   managed by owners from the admin page.
@@ -321,7 +340,7 @@ risk; they do not replace code review for security and business logic.
 Near term: richer quizzes (more question types, partial credit, review modes,
 attachments), weighted gradebook categories, notifications, general file
 uploads, group-restricted activities/groupings, course completion, reporting,
-LTI 1.3, SSO (OIDC/SAML) and SCIM.
+LTI 1.3, SAML and SCIM.
 
 Later: plugin admin UI, settings schema, signed bundles, outbound HTTP
 capability with allowlists, WASM UI widgets, out-of-process plugins, webhooks,

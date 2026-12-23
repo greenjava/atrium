@@ -28,6 +28,9 @@ export function Shell({ me, onLogout }: ShellProps) {
                 {t('nav.admin')}
               </NavLink>
             )}
+            <NavLink to="/account" className="nav-link">
+              {t('nav.account')}
+            </NavLink>
           </nav>
           <div className="topbar-actions">
             <label className="lang-select">

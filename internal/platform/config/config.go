@@ -12,72 +12,81 @@ import (
 
 // Config holds all runtime settings for the Atrium server.
 type Config struct {
-	Addr          string
-	DBDriver      string
-	DBDSN         string
-	BcryptCost    int
-	SessionTTL    time.Duration
-	CookieSecure  bool
-	LogLevel      slog.Level
-	PluginsDir    string
-	PluginDataDir string
-	PluginTimeout time.Duration
-	FilesDir      string
-	FilesDriver   string
-	S3Bucket      string
-	S3Region      string
-	S3Endpoint    string
-	S3Prefix      string
-	S3AccessKeyID string
-	S3SecretKey   string
-	S3PathStyle   bool
-	ImageMaxDim   int
-	ImageThumbDim int
-	SMTPHost      string
-	SMTPPort      int
-	SMTPUsername  string
-	SMTPPassword  string
-	SMTPFrom      string
-	PublicURL     string
+	Addr             string
+	DBDriver         string
+	DBDSN            string
+	BcryptCost       int
+	SessionTTL       time.Duration
+	CookieSecure     bool
+	LogLevel         slog.Level
+	PluginsDir       string
+	PluginDataDir    string
+	PluginTimeout    time.Duration
+	FilesDir         string
+	FilesDriver      string
+	S3Bucket         string
+	S3Region         string
+	S3Endpoint       string
+	S3Prefix         string
+	S3AccessKeyID    string
+	S3SecretKey      string
+	S3PathStyle      bool
+	ImageMaxDim      int
+	ImageThumbDim    int
+	SMTPHost         string
+	SMTPPort         int
+	SMTPUsername     string
+	SMTPPassword     string
+	SMTPFrom         string
+	PublicURL        string
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRedirectURL  string
+	OIDCLabel        string
+	AuthRateLimit    int
+	TrustProxy       bool
 }
 
 // Load builds a Config from the process environment.
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:          env("ATRIUM_ADDR", ":8080"),
-		DBDriver:      strings.ToLower(env("ATRIUM_DB_DRIVER", "sqlite")),
-		DBDSN:         env("ATRIUM_DB_DSN", "atrium.db"),
-		BcryptCost:    12,
-		SessionTTL:    30 * 24 * time.Hour,
-		CookieSecure:  false,
-		LogLevel:      slog.LevelInfo,
-		PluginsDir:    env("ATRIUM_PLUGINS_DIR", "plugins"),
-		PluginDataDir: env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
-		PluginTimeout: 3 * time.Second,
-		FilesDir:      env("ATRIUM_FILES_DIR", "data/files"),
-		FilesDriver:   strings.ToLower(env("ATRIUM_FILES_DRIVER", "local")),
-		S3Bucket:      os.Getenv("ATRIUM_S3_BUCKET"),
-		S3Region:      env("ATRIUM_S3_REGION", "us-east-1"),
-		S3Endpoint:    os.Getenv("ATRIUM_S3_ENDPOINT"),
-		S3Prefix:      env("ATRIUM_S3_PREFIX", "atrium"),
-		S3AccessKeyID: os.Getenv("ATRIUM_S3_ACCESS_KEY_ID"),
-		S3SecretKey:   os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
-		ImageMaxDim:   1600,
-		ImageThumbDim: 320,
-		SMTPHost:      os.Getenv("ATRIUM_SMTP_HOST"),
-		SMTPPort:      587,
-		SMTPUsername:  os.Getenv("ATRIUM_SMTP_USERNAME"),
-		SMTPPassword:  os.Getenv("ATRIUM_SMTP_PASSWORD"),
-		SMTPFrom:      env("ATRIUM_SMTP_FROM", "no-reply@localhost"),
-		PublicURL:     env("ATRIUM_PUBLIC_URL", "http://localhost:8080"),
+		Addr:             env("ATRIUM_ADDR", ":8080"),
+		DBDriver:         strings.ToLower(env("ATRIUM_DB_DRIVER", "sqlite")),
+		DBDSN:            env("ATRIUM_DB_DSN", "atrium.db"),
+		BcryptCost:       12,
+		SessionTTL:       30 * 24 * time.Hour,
+		CookieSecure:     false,
+		LogLevel:         slog.LevelInfo,
+		PluginsDir:       env("ATRIUM_PLUGINS_DIR", "plugins"),
+		PluginDataDir:    env("ATRIUM_PLUGIN_DATA_DIR", "plugin-data"),
+		PluginTimeout:    3 * time.Second,
+		FilesDir:         env("ATRIUM_FILES_DIR", "data/files"),
+		FilesDriver:      strings.ToLower(env("ATRIUM_FILES_DRIVER", "local")),
+		S3Bucket:         os.Getenv("ATRIUM_S3_BUCKET"),
+		S3Region:         env("ATRIUM_S3_REGION", "us-east-1"),
+		S3Endpoint:       os.Getenv("ATRIUM_S3_ENDPOINT"),
+		S3Prefix:         env("ATRIUM_S3_PREFIX", "atrium"),
+		S3AccessKeyID:    os.Getenv("ATRIUM_S3_ACCESS_KEY_ID"),
+		S3SecretKey:      os.Getenv("ATRIUM_S3_SECRET_ACCESS_KEY"),
+		ImageMaxDim:      1600,
+		ImageThumbDim:    320,
+		SMTPHost:         os.Getenv("ATRIUM_SMTP_HOST"),
+		SMTPPort:         587,
+		SMTPUsername:     os.Getenv("ATRIUM_SMTP_USERNAME"),
+		SMTPPassword:     os.Getenv("ATRIUM_SMTP_PASSWORD"),
+		SMTPFrom:         env("ATRIUM_SMTP_FROM", "no-reply@localhost"),
+		PublicURL:        env("ATRIUM_PUBLIC_URL", "http://localhost:8080"),
+		OIDCIssuer:       os.Getenv("ATRIUM_OIDC_ISSUER"),
+		OIDCClientID:     os.Getenv("ATRIUM_OIDC_CLIENT_ID"),
+		OIDCClientSecret: os.Getenv("ATRIUM_OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:  os.Getenv("ATRIUM_OIDC_REDIRECT_URL"),
+		OIDCLabel:        env("ATRIUM_OIDC_LABEL", "SSO"),
+		AuthRateLimit:    60,
 	}
 
-	if raw := os.Getenv("ATRIUM_BCRYPT_COST"); raw != "" {
-		cost, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_BCRYPT_COST: %w", err)
-		}
-		cfg.BcryptCost = cost
+	if err := envInt("ATRIUM_BCRYPT_COST", &cfg.BcryptCost); err != nil {
+		return Config{}, err
 	}
 
 	if raw := os.Getenv("ATRIUM_SESSION_TTL_HOURS"); raw != "" {
@@ -88,12 +97,8 @@ func Load() (Config, error) {
 		cfg.SessionTTL = time.Duration(hours) * time.Hour
 	}
 
-	if raw := os.Getenv("ATRIUM_COOKIE_SECURE"); raw != "" {
-		secure, err := strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_COOKIE_SECURE: %w", err)
-		}
-		cfg.CookieSecure = secure
+	if err := envBool("ATRIUM_COOKIE_SECURE", &cfg.CookieSecure); err != nil {
+		return Config{}, err
 	}
 
 	if raw := os.Getenv("ATRIUM_LOG_LEVEL"); raw != "" {
@@ -112,40 +117,55 @@ func Load() (Config, error) {
 		cfg.PluginTimeout = time.Duration(ms) * time.Millisecond
 	}
 
-	if raw := os.Getenv("ATRIUM_S3_PATH_STYLE"); raw != "" {
-		pathStyle, err := strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_S3_PATH_STYLE: %w", err)
-		}
-		cfg.S3PathStyle = pathStyle
+	if err := envBool("ATRIUM_S3_PATH_STYLE", &cfg.S3PathStyle); err != nil {
+		return Config{}, err
 	}
-
-	if raw := os.Getenv("ATRIUM_IMAGE_MAX_DIMENSION"); raw != "" {
-		dim, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_IMAGE_MAX_DIMENSION: %w", err)
-		}
-		cfg.ImageMaxDim = dim
+	if err := envInt("ATRIUM_IMAGE_MAX_DIMENSION", &cfg.ImageMaxDim); err != nil {
+		return Config{}, err
 	}
-	if raw := os.Getenv("ATRIUM_IMAGE_THUMBNAIL_DIMENSION"); raw != "" {
-		dim, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_IMAGE_THUMBNAIL_DIMENSION: %w", err)
-		}
-		cfg.ImageThumbDim = dim
+	if err := envInt("ATRIUM_IMAGE_THUMBNAIL_DIMENSION", &cfg.ImageThumbDim); err != nil {
+		return Config{}, err
 	}
-	if raw := os.Getenv("ATRIUM_SMTP_PORT"); raw != "" {
-		port, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid ATRIUM_SMTP_PORT: %w", err)
-		}
-		cfg.SMTPPort = port
+	if err := envInt("ATRIUM_SMTP_PORT", &cfg.SMTPPort); err != nil {
+		return Config{}, err
+	}
+	if err := envInt("ATRIUM_AUTH_RATE_LIMIT_PER_MINUTE", &cfg.AuthRateLimit); err != nil {
+		return Config{}, err
+	}
+	if err := envBool("ATRIUM_TRUST_PROXY", &cfg.TrustProxy); err != nil {
+		return Config{}, err
 	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func envInt(name string, dst *int) error {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", name, err)
+	}
+	*dst = value
+	return nil
+}
+
+func envBool(name string, dst *bool) error {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", name, err)
+	}
+	*dst = value
+	return nil
 }
 
 // Validate checks that the configuration is usable.
@@ -159,7 +179,29 @@ func (c Config) Validate() error {
 	if err := c.validateImages(); err != nil {
 		return err
 	}
-	return c.validateMail()
+	if err := c.validateMail(); err != nil {
+		return err
+	}
+	return c.validateAuth()
+}
+
+func (c Config) validateAuth() error {
+	if c.AuthRateLimit < 0 {
+		return fmt.Errorf("auth rate limit must not be negative")
+	}
+	if c.OIDCIssuer != "" {
+		if !strings.HasPrefix(c.OIDCIssuer, "http://") && !strings.HasPrefix(c.OIDCIssuer, "https://") {
+			return fmt.Errorf("OIDC issuer must start with http:// or https://")
+		}
+		if strings.TrimSpace(c.OIDCClientID) == "" {
+			return fmt.Errorf("OIDC client id must not be empty when issuer is set")
+		}
+	}
+	if c.OIDCRedirectURL != "" &&
+		!strings.HasPrefix(c.OIDCRedirectURL, "http://") && !strings.HasPrefix(c.OIDCRedirectURL, "https://") {
+		return fmt.Errorf("OIDC redirect URL must start with http:// or https://")
+	}
+	return nil
 }
 
 func (c Config) validateCore() error {

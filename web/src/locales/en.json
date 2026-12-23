@@ -13,7 +13,8 @@
     "save": "Save",
     "cancel": "Cancel",
     "delete": "Delete",
-    "error": "Something went wrong"
+    "error": "Something went wrong",
+    "markdownHint": "Markdown supported"
   },
   "roles": {
     "owner": "Owner",

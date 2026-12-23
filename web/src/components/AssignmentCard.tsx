@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { type ApiError, type Assignment, type AssignmentDetail, api } from '../api';
 import { useI18n } from '../i18n';
 import { ErrorMessage } from './ErrorMessage';
+import { Markdown } from './Markdown';
 
 interface AssignmentCardProps {
   assignment: Assignment;
@@ -125,7 +126,7 @@ export function AssignmentCard({
           </button>
         )}
       </div>
-      {assignment.description && <p className="resource-content">{assignment.description}</p>}
+      {assignment.description && <Markdown>{assignment.description}</Markdown>}
       <ErrorMessage error={error} />
 
       {submission && (

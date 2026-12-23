@@ -11,6 +11,7 @@ import {
 } from '../api';
 import { AssignmentCard } from '../components/AssignmentCard';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Markdown } from '../components/Markdown';
 import { useI18n } from '../i18n';
 
 export function CoursePage() {
@@ -316,7 +317,7 @@ export function CoursePage() {
                 </button>
               )}
             </div>
-            <p className="resource-content">{announcement.body}</p>
+            <Markdown>{announcement.body}</Markdown>
           </article>
         ))}
         {detail.can_manage && (
@@ -340,6 +341,7 @@ export function CoursePage() {
                 value={annBody}
                 onChange={(event) => setAnnBody(event.target.value)}
               />
+              <span className="hint">{t('common.markdownHint')}</span>
             </label>
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -384,6 +386,7 @@ export function CoursePage() {
                 value={assignDescription}
                 onChange={(event) => setAssignDescription(event.target.value)}
               />
+              <span className="hint">{t('common.markdownHint')}</span>
             </label>
             <div className="form-grid two-col-compact">
               <label className="field">
@@ -451,7 +454,7 @@ export function CoursePage() {
                       )}
                     </div>
                     {resource.type === 'page' && resource.content && (
-                      <p className="resource-content">{resource.content}</p>
+                      <Markdown>{resource.content}</Markdown>
                     )}
                     {resource.type === 'url' && resource.url && (
                       <a
@@ -557,6 +560,7 @@ export function CoursePage() {
                     value={resourceContent}
                     onChange={(event) => setResourceContent(event.target.value)}
                   />
+                  <span className="hint">{t('common.markdownHint')}</span>
                 </label>
               ) : resourceType === 'url' ? (
                 <label className="field">

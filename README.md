@@ -10,6 +10,7 @@ The first milestone implements the core platform:
 - one organization with owner / teacher / student roles and a capability matrix;
 - courses, sections, enrolments by email, page, URL and uploaded image resources;
 - course announcements and assignments with text submissions, grades and feedback;
+- Markdown (GFM) rendering for page resources, announcements and assignment instructions;
 - question bank and multiple-choice quizzes with auto-graded attempts and results;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
 - a React + TypeScript single-page application embedded in the binary;
@@ -279,6 +280,10 @@ risk; they do not replace code review for security and business logic.
   or in S3-compatible storage. Derived variants are JPEG or PNG only; there is
   no CDN/public signed URL mode, crop/format conversion API or animated
   thumbnail support yet.
+- Markdown is rendered client-side with `react-markdown` and GFM support; raw
+  HTML is not enabled. Other text fields (quiz questions, submissions, feedback)
+  remain plain text, and there is no WYSIWYG editor or server-side Markdown
+  rendering for emails/exports yet.
 
 ## Roadmap
 

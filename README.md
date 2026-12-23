@@ -20,6 +20,8 @@ The first milestone implements the core platform:
 - course reports with per-student grade summaries, assignment/quiz activity metrics and CSV export;
 - SCORM package import, authenticated content serving and a lightweight SCORM 1.2/2004 runtime API with attempt tracking;
 - LTI 1.3 tool registration, OIDC launch initiation, signed id_token launch, JWKS endpoint and launch UI;
+- in-app notifications with unread badge, email delivery preferences, course activity
+  notifications and hourly due-date reminders with deduplication;
 - versioned backups of the database and stored files, owner backup download and
   safe CLI restore with automatic pre-restore snapshot;
 - persistent background jobs with schedules, retries, recovery and automatic backups;
@@ -175,8 +177,9 @@ Atrium version first.
 
 A persistent job runner is started with the server. Default scheduled jobs
 clean expired sessions/reset tokens/MFA challenges hourly, expired invitations
-daily, job history monthly (90-day retention) and create automatic backups in
-`ATRIUM_BACKUP_DIR` every 24 hours. One-shot jobs can be enqueued with retry
+daily, job history monthly (90-day retention), send hour-bounded due-date
+reminders hourly and create automatic backups in `ATRIUM_BACKUP_DIR` every
+24 hours. One-shot jobs can be enqueued with retry
 backoff (1, 2, 4… minutes, max 3 attempts), panics are trapped, interrupted
 jobs are recovered after restart and executions are recorded in `job_runs`.
 Use `atrium jobs list` or the administration page to inspect schedules/runs,
@@ -292,6 +295,7 @@ internal/modules
   reports             course reports and CSV exports
   scorm               SCORM package import, serving and tracking
   lti                 LTI 1.3 tool registrations and launches
+  notifications       in-app notifications, email preferences and reminders
   jobs                persistent background jobs and schedules
   backup              owner backup download endpoint
   quizzes             question banks, QCM, attempts and auto-grading
@@ -357,8 +361,10 @@ risk; they do not replace code review for security and business logic.
 - Validation messages returned in `error.fields` are English; the UI translates
   stable error codes, and field-level localization will come with the i18n
   server catalogs.
-- Background jobs cover cleanup, job-history pruning and automatic backups;
-  notifications and assignment reminders are not implemented yet. Restore is
+- Background jobs cover cleanup, job-history pruning, due-date reminders and
+  automatic backups. Notifications are stored per user and delivered by email
+  when enabled; push notifications, digest scheduling preferences and
+  per-course muting are not implemented yet. Restore is
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.

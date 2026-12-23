@@ -442,6 +442,22 @@ export interface CalendarEvent {
   editable: boolean;
 }
 
+export interface AppNotification {
+  id: string;
+  org_id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  link: string;
+  read_at?: string;
+  created_at: string;
+}
+
+export interface NotificationPreferences {
+  email_enabled: boolean;
+}
+
 export interface ReportStudent {
   user_id: string;
   email: string;
@@ -862,6 +878,19 @@ export const api = {
   listAuditEvents: (limit: number, offset: number) =>
     request<AuditEventsResponse>(`/audit/events?limit=${limit}&offset=${offset}`),
   listAdminJobs: () => request<JobsResponse>('/admin/jobs?limit=50'),
+  listNotifications: (limit = 50) =>
+    request<{ notifications: AppNotification[]; unread: number }>(`/notifications?limit=${limit}`),
+  unreadNotificationCount: () => request<{ count: number }>('/notifications/unread-count'),
+  markNotificationRead: (id: string) =>
+    request<void>(`/notifications/${id}/read`, { method: 'POST' }),
+  markAllNotificationsRead: () => request<void>('/notifications/read-all', { method: 'POST' }),
+  deleteNotification: (id: string) => request<void>(`/notifications/${id}`, { method: 'DELETE' }),
+  notificationPreferences: () => request<NotificationPreferences>('/notifications/preferences'),
+  updateNotificationPreferences: (emailEnabled: boolean) =>
+    request<NotificationPreferences>('/notifications/preferences', {
+      method: 'PUT',
+      body: { email_enabled: emailEnabled },
+    }),
   getCourseReport: (courseId: string) => request<CourseReport>(`/courses/${courseId}/report`),
   courseReportCsvUrl: (courseId: string) => `/api/v1/courses/${courseId}/report.csv`,
   listScorm: (courseId: string) =>

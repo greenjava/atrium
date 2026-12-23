@@ -21,6 +21,7 @@ import (
 	"github.com/jwaechter/atrium/internal/modules/identity"
 	"github.com/jwaechter/atrium/internal/modules/jobs"
 	"github.com/jwaechter/atrium/internal/modules/lti"
+	"github.com/jwaechter/atrium/internal/modules/notifications"
 	"github.com/jwaechter/atrium/internal/modules/orgs"
 	pluginsmod "github.com/jwaechter/atrium/internal/modules/plugins"
 	"github.com/jwaechter/atrium/internal/modules/quizzes"
@@ -43,21 +44,23 @@ import (
 
 // App holds the wired application.
 type App struct {
-	Handler        http.Handler
-	DB             *database.DB
-	Registry       *module.Registry
-	Jobs           *jobs.Service
-	cfg            config.Config
-	logger         *slog.Logger
-	identitySvc    *identity.Service
-	orgsSvc        *orgs.Service
-	coursesSvc     *courses.Service
-	assignmentsSvc *assignments.Service
-	scormSvc       *scorm.Service
-	auditSvc       *audit.Service
-	pluginRuntime  *plugin.Runtime
-	fileStore      backup.Store
-	stopJobs       func()
+	Handler          http.Handler
+	DB               *database.DB
+	Registry         *module.Registry
+	Jobs             *jobs.Service
+	cfg              config.Config
+	logger           *slog.Logger
+	identitySvc      *identity.Service
+	orgsSvc          *orgs.Service
+	coursesSvc       *courses.Service
+	assignmentsSvc   *assignments.Service
+	quizzesSvc       *quizzes.Service
+	scormSvc         *scorm.Service
+	notificationsSvc *notifications.Service
+	auditSvc         *audit.Service
+	pluginRuntime    *plugin.Runtime
+	fileStore        backup.Store
+	stopJobs         func()
 }
 
 // New opens the database, applies migrations and builds the HTTP handler.
@@ -110,6 +113,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		reports.Manifest(),
 		scorm.Manifest(),
 		lti.Manifest(),
+		notifications.Manifest(),
 		pluginsmod.Manifest(),
 	} {
 		if err := registry.Register(manifest); err != nil {
@@ -137,6 +141,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	migrations = append(migrations, jobs.Migrations()...)
 	migrations = append(migrations, scorm.Migrations()...)
 	migrations = append(migrations, lti.Migrations()...)
+	migrations = append(migrations, notifications.Migrations()...)
 	if err := database.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -219,20 +224,28 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		courses: coursesSvc, gradebook: gradebookSvc, assignments: assignmentsSvc, quizzes: quizzesSvc,
 	}, recorder)
 	ltiSvc := lti.NewService(db, coursesSvc, recorder, cfg.PublicURL)
+	notificationsSvc := notifications.NewService(db, identitySvc, mailClient, recorder, logger)
+	notifier := notificationAdapter{svc: notificationsSvc, courses: coursesSvc}
+	announcementsSvc.SetNotifier(notifier)
+	assignmentsSvc.SetNotifier(notifier)
+	quizzesSvc.SetNotifier(notifier)
+	forumsSvc.SetNotifier(notifier)
 
 	a := &App{
-		DB:             db,
-		Registry:       registry,
-		cfg:            cfg,
-		logger:         logger,
-		identitySvc:    identitySvc,
-		orgsSvc:        orgsSvc,
-		coursesSvc:     coursesSvc,
-		assignmentsSvc: assignmentsSvc,
-		scormSvc:       scormSvc,
-		auditSvc:       auditSvc,
-		pluginRuntime:  pluginRuntime,
-		fileStore:      fileStore,
+		DB:               db,
+		Registry:         registry,
+		cfg:              cfg,
+		logger:           logger,
+		identitySvc:      identitySvc,
+		orgsSvc:          orgsSvc,
+		coursesSvc:       coursesSvc,
+		assignmentsSvc:   assignmentsSvc,
+		quizzesSvc:       quizzesSvc,
+		scormSvc:         scormSvc,
+		notificationsSvc: notificationsSvc,
+		auditSvc:         auditSvc,
+		pluginRuntime:    pluginRuntime,
+		fileStore:        fileStore,
 	}
 	cleanup := func() {
 		_ = pluginRuntime.Close(context.WithoutCancel(ctx))
@@ -262,6 +275,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	reportsHandler := reports.NewHandler(reportsSvc)
 	scormHandler := scorm.NewHandler(scormSvc)
 	ltiHandler := lti.NewHandler(ltiSvc)
+	notificationsHandler := notifications.NewHandler(notificationsSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -292,6 +306,7 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 	reportsHandler.RegisterRoutes(mux, a.requireAuth)
 	scormHandler.RegisterRoutes(mux, a.requireAuth)
 	ltiHandler.RegisterRoutes(mux, a.requireAuth)
+	notificationsHandler.RegisterRoutes(mux, a.requireAuth)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.NotFound(w, "not_found", "Endpoint not found")
 	})

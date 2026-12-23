@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -424,4 +425,38 @@ func unmarshalIDs(raw string) ([]string, error) {
 		return nil, err
 	}
 	return ids, nil
+}
+
+// UpcomingDeadline is a quiz deadline exposed for reminder jobs.
+type UpcomingDeadline struct {
+	ID       string
+	CourseID string
+	Title    string
+	DueAt    string
+}
+
+// UpcomingDeadlines returns quizzes due between from and to.
+func (s *Service) UpcomingDeadlines(ctx context.Context, from, to time.Time) ([]UpcomingDeadline, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT id, course_id, title, due_at FROM quizzes WHERE due_at <> '' ORDER BY due_at`))
+	if err != nil {
+		return nil, fmt.Errorf("quizzes: upcoming deadlines: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UpcomingDeadline
+	for rows.Next() {
+		var item UpcomingDeadline
+		if err := rows.Scan(&item.ID, &item.CourseID, &item.Title, &item.DueAt); err != nil {
+			return nil, fmt.Errorf("quizzes: scan deadline: %w", err)
+		}
+		due, err := time.Parse(time.RFC3339Nano, item.DueAt)
+		if err != nil || due.Before(from) || due.After(to) {
+			continue
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("quizzes: iterate deadlines: %w", err)
+	}
+	return out, nil
 }

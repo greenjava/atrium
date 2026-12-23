@@ -8,7 +8,8 @@
     "admin": "Administration",
     "account": "My account",
     "logout": "Sign out",
-    "language": "Language"
+    "language": "Language",
+    "notifications": "Notifications"
   },
   "common": {
     "loading": "Loading…",
@@ -418,7 +419,8 @@
     "scorm_package_not_found": "SCORM package not found.",
     "scorm_content_not_found": "SCORM content not found.",
     "scorm_invalid_package": "Invalid SCORM package.",
-    "lti_tool_not_found": "LTI tool not found."
+    "lti_tool_not_found": "LTI tool not found.",
+    "notification_not_found": "Notification not found."
   },
   "reports": {
     "open": "Reports",
@@ -461,5 +463,14 @@
     "empty": "No LTI tools are registered yet.",
     "clientId": "Client ID",
     "launch": "Launch"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "unreadCount": "{count} unread",
+    "markAllRead": "Mark all as read",
+    "markRead": "Mark as read",
+    "empty": "No notifications yet.",
+    "openLink": "Open",
+    "emailEnabled": "Receive notification emails"
   }
 }

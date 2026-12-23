@@ -8,7 +8,8 @@
     "admin": "Administration",
     "account": "Mon compte",
     "logout": "Se déconnecter",
-    "language": "Langue"
+    "language": "Langue",
+    "notifications": "Notifications"
   },
   "common": {
     "loading": "Chargement…",
@@ -418,7 +419,8 @@
     "scorm_package_not_found": "Paquet SCORM introuvable.",
     "scorm_content_not_found": "Contenu SCORM introuvable.",
     "scorm_invalid_package": "Paquet SCORM invalide.",
-    "lti_tool_not_found": "Outil LTI introuvable."
+    "lti_tool_not_found": "Outil LTI introuvable.",
+    "notification_not_found": "Notification introuvable."
   },
   "reports": {
     "open": "Rapports",
@@ -461,5 +463,14 @@
     "empty": "Aucun outil LTI enregistré pour le moment.",
     "clientId": "Client ID",
     "launch": "Lancer"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "unreadCount": "{count} non lue(s)",
+    "markAllRead": "Tout marquer comme lu",
+    "markRead": "Marquer comme lu",
+    "empty": "Aucune notification pour le moment.",
+    "openLink": "Ouvrir",
+    "emailEnabled": "Recevoir les notifications par e-mail"
   }
 }

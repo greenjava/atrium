@@ -17,6 +17,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/notify"
 )
 
 // Sentinel errors.
@@ -85,12 +86,20 @@ type UpdateInput struct {
 
 // Service implements announcement operations and authorization.
 type Service struct {
-	db      *database.DB
-	repo    *repository
-	courses courseaccess.Checker
-	users   directory.Users
-	audit   audit.Recorder
-	now     func() time.Time
+	db       *database.DB
+	repo     *repository
+	courses  courseaccess.Checker
+	users    directory.Users
+	audit    audit.Recorder
+	notifier notify.Notifier
+	now      func() time.Time
+}
+
+// SetNotifier configures optional user notifications.
+func (s *Service) SetNotifier(notifier notify.Notifier) {
+	if notifier != nil {
+		s.notifier = notifier
+	}
 }
 
 // NewService returns an announcements service.
@@ -155,6 +164,12 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, courseID string,
 		TargetType: "announcement", TargetID: a.ID,
 		Metadata: map[string]any{"course_id": courseID, "title": a.Title},
 	})
+	if s.notifier != nil {
+		_ = s.notifier.NotifyCourse(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "announcement.created", Title: "New announcement: " + a.Title,
+			Body: a.Body, Link: "/courses/" + courseID,
+		}, courseID, p.UserID)
+	}
 	return a, nil
 }
 

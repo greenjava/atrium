@@ -17,6 +17,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/notify"
 )
 
 // Sentinel errors.
@@ -124,11 +125,19 @@ type PostInput struct {
 
 // Service implements forum operations.
 type Service struct {
-	db      *database.DB
-	courses courseaccess.Checker
-	users   directory.Users
-	audit   audit.Recorder
-	now     func() time.Time
+	db       *database.DB
+	courses  courseaccess.Checker
+	users    directory.Users
+	audit    audit.Recorder
+	notifier notify.Notifier
+	now      func() time.Time
+}
+
+// SetNotifier configures optional user notifications.
+func (s *Service) SetNotifier(notifier notify.Notifier) {
+	if notifier != nil {
+		s.notifier = notifier
+	}
 }
 
 // NewService returns a forums service.
@@ -291,6 +300,12 @@ func (s *Service) CreateDiscussion(ctx context.Context, p auth.Principal, forumI
 		return Discussion{}, fmt.Errorf("forums: insert discussion: %w", err)
 	}
 	_ = s.audit.Record(ctx, audit.Event{OrgID: p.OrgID, ActorID: p.UserID, Action: "forum.discussion.created", TargetType: "discussion", TargetID: d.ID, Metadata: map[string]any{"course_id": f.CourseID, "forum_id": forumID}})
+	if s.notifier != nil {
+		_ = s.notifier.NotifyCourse(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "forum.discussion.created", Title: "New discussion: " + d.Title,
+			Body: d.Body, Link: "/courses/" + f.CourseID + "/forums",
+		}, f.CourseID, p.UserID)
+	}
 	return d, nil
 }
 
@@ -346,7 +361,6 @@ func (s *Service) CreatePost(ctx context.Context, p auth.Principal, discussionID
 	if err != nil {
 		return Post{}, err
 	}
-	_ = d
 	body := strings.TrimSpace(in.Body)
 	if n := utf8.RuneCountInString(body); n < 1 || n > 20000 {
 		return Post{}, &ValidationError{Fields: map[string]string{"body": "must be between 1 and 20000 characters"}}
@@ -362,6 +376,12 @@ func (s *Service) CreatePost(ctx context.Context, p auth.Principal, discussionID
 		return Post{}, fmt.Errorf("forums: touch discussion: %w", err)
 	}
 	_ = s.audit.Record(ctx, audit.Event{OrgID: p.OrgID, ActorID: p.UserID, Action: "forum.post.created", TargetType: "post", TargetID: post.ID, Metadata: map[string]any{"course_id": f.CourseID, "discussion_id": discussionID}})
+	if s.notifier != nil && d.AuthorID != p.UserID {
+		_ = s.notifier.Notify(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "forum.post.created", Title: "New reply on: " + d.Title,
+			Body: post.Body, Link: "/courses/" + f.CourseID + "/forums",
+		}, d.AuthorID)
+	}
 	return post, nil
 }
 

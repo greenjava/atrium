@@ -22,6 +22,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
 	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/notify"
 )
 
 // Sentinel errors.
@@ -172,15 +173,23 @@ type submissionCounts struct {
 	graded int
 }
 
+// SetNotifier configures optional user notifications.
+func (s *Service) SetNotifier(notifier notify.Notifier) {
+	if notifier != nil {
+		s.notifier = notifier
+	}
+}
+
 // Service implements assignment operations and authorization.
 type Service struct {
-	db      *database.DB
-	repo    *repository
-	courses courseaccess.Checker
-	users   directory.Users
-	audit   audit.Recorder
-	files   FileStore
-	now     func() time.Time
+	db       *database.DB
+	repo     *repository
+	courses  courseaccess.Checker
+	users    directory.Users
+	audit    audit.Recorder
+	files    FileStore
+	notifier notify.Notifier
+	now      func() time.Time
 }
 
 // NewService returns an assignments service.
@@ -328,6 +337,16 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, courseID string,
 		TargetType: "assignment", TargetID: a.ID,
 		Metadata: map[string]any{"course_id": courseID, "title": a.Title},
 	})
+	if s.notifier != nil {
+		body := "New assignment posted."
+		if a.DueAt != "" {
+			body = "New assignment posted. Due: " + a.DueAt
+		}
+		_ = s.notifier.NotifyCourse(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "assignment.created", Title: "New assignment: " + a.Title,
+			Body: body, Link: "/courses/" + courseID,
+		}, courseID, p.UserID)
+	}
 	return a, nil
 }
 
@@ -562,6 +581,12 @@ func (s *Service) Grade(ctx context.Context, p auth.Principal, assignmentID, use
 		TargetType: "submission", TargetID: assignmentID + ":" + userID,
 		Metadata: map[string]any{"course_id": a.CourseID, "assignment_id": assignmentID, "grade": in.Grade},
 	})
+	if s.notifier != nil {
+		_ = s.notifier.Notify(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "assignment.graded", Title: "Assignment graded: " + a.Title,
+			Body: fmt.Sprintf("Score: %d/%d", in.Grade, a.MaxScore), Link: "/courses/" + a.CourseID,
+		}, userID)
+	}
 	return saved, nil
 }
 
@@ -844,4 +869,38 @@ func normalizeDueAt(raw string) (string, error) {
 		return "", errors.New("must be an RFC3339 date or empty")
 	}
 	return parsed.UTC().Format(time.RFC3339), nil
+}
+
+// UpcomingDeadline is a deadline exposed for reminder jobs.
+type UpcomingDeadline struct {
+	ID       string
+	CourseID string
+	Title    string
+	DueAt    string
+}
+
+// UpcomingDeadlines returns assignments due between from and to.
+func (s *Service) UpcomingDeadlines(ctx context.Context, from, to time.Time) ([]UpcomingDeadline, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT id, course_id, title, due_at FROM assignments WHERE due_at <> '' ORDER BY due_at`))
+	if err != nil {
+		return nil, fmt.Errorf("assignments: upcoming deadlines: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UpcomingDeadline
+	for rows.Next() {
+		var item UpcomingDeadline
+		if err := rows.Scan(&item.ID, &item.CourseID, &item.Title, &item.DueAt); err != nil {
+			return nil, fmt.Errorf("assignments: scan deadline: %w", err)
+		}
+		due, err := time.Parse(time.RFC3339Nano, item.DueAt)
+		if err != nil || due.Before(from) || due.After(to) {
+			continue
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("assignments: iterate deadlines: %w", err)
+	}
+	return out, nil
 }

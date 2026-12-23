@@ -808,6 +808,29 @@ func extensionForMime(mimeType string) string {
 	}
 }
 
+// CourseUserIDs returns all enrolled user IDs for a course. It is used by
+// application-level notification fan-out.
+func (s *Service) CourseUserIDs(ctx context.Context, courseID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
+		`SELECT user_id FROM enrolments WHERE course_id = ? ORDER BY user_id`), courseID)
+	if err != nil {
+		return nil, fmt.Errorf("courses: list course user ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("courses: scan course user id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("courses: iterate course user ids: %w", err)
+	}
+	return ids, nil
+}
+
 // Enrol enrols a user in a course by email.
 func (s *Service) Enrol(ctx context.Context, p auth.Principal, courseID string, in EnrolInput) (Enrolment, error) {
 	if _, err := s.getCourse(ctx, p, courseID); err != nil {

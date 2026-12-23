@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import type { MeResponse } from '../api';
+import { api, type MeResponse } from '../api';
 import { type Lang, useI18n } from '../i18n';
 
 interface ShellProps {
@@ -9,6 +10,26 @@ interface ShellProps {
 
 export function Shell({ me, onLogout }: ShellProps) {
   const { t, lang, setLang } = useI18n();
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      api
+        .unreadNotificationCount()
+        .then((data) => {
+          if (active) setUnread(data.count);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -28,6 +49,10 @@ export function Shell({ me, onLogout }: ShellProps) {
                 {t('nav.admin')}
               </NavLink>
             )}
+            <NavLink to="/notifications" className="nav-link">
+              {t('nav.notifications')}
+              {unread > 0 && <span className="badge badge-accent nav-badge">{unread}</span>}
+            </NavLink>
             <NavLink to="/account" className="nav-link">
               {t('nav.account')}
             </NavLink>

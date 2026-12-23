@@ -960,3 +960,13 @@ a:focus-visible {
   border-radius: 8px;
   background: #fff;
 }
+
+.nav-badge {
+  margin-left: 0.35rem;
+  font-size: 0.7rem;
+  padding: 0.05rem 0.4rem;
+}
+
+.unread-card {
+  border-left: 4px solid var(--accent, #2563eb);
+}

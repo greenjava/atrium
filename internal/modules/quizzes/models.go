@@ -12,6 +12,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/database"
 	"github.com/jwaechter/atrium/internal/platform/directory"
 	"github.com/jwaechter/atrium/internal/platform/module"
+	"github.com/jwaechter/atrium/internal/platform/notify"
 )
 
 // Sentinel errors.
@@ -207,10 +208,18 @@ type SubmitAttemptInput struct {
 
 // Service implements question bank, quiz and attempt operations.
 type Service struct {
-	db      *database.DB
-	repo    *repository
-	courses courseaccess.Checker
-	users   directory.Users
-	audit   audit.Recorder
-	now     func() time.Time
+	db       *database.DB
+	repo     *repository
+	courses  courseaccess.Checker
+	users    directory.Users
+	audit    audit.Recorder
+	notifier notify.Notifier
+	now      func() time.Time
+}
+
+// SetNotifier configures optional user notifications.
+func (s *Service) SetNotifier(notifier notify.Notifier) {
+	if notifier != nil {
+		s.notifier = notifier
+	}
 }

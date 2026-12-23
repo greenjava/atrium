@@ -11,6 +11,7 @@ import (
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/idgen"
+	"github.com/jwaechter/atrium/internal/platform/notify"
 )
 
 // ListQuizzes lists quizzes of a course visible to the caller.
@@ -86,6 +87,16 @@ func (s *Service) CreateQuiz(ctx context.Context, p auth.Principal, courseID str
 		TargetType: "quiz", TargetID: quiz.ID,
 		Metadata: map[string]any{"course_id": courseID, "title": quiz.Title},
 	})
+	if s.notifier != nil {
+		body := "New quiz available."
+		if quiz.DueAt != "" {
+			body = "New quiz available. Due: " + quiz.DueAt
+		}
+		_ = s.notifier.NotifyCourse(ctx, notify.Notification{
+			OrgID: p.OrgID, Type: "quiz.created", Title: "New quiz: " + quiz.Title,
+			Body: body, Link: "/courses/" + courseID + "/quizzes",
+		}, courseID, p.UserID)
+	}
 	return quiz, nil
 }
 

@@ -338,7 +338,7 @@ func TestHealthMetaAndSPA(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti"} {
+	for _, want := range []string{"identity", "orgs", "courses", "audit", "plugins", "announcements", "assignments", "quizzes", "gradebook", "groups", "forums", "calendar", "jobs", "backup", "reports", "scorm", "lti", "notifications"} {
 		if !ids[want] {
 			t.Errorf("module %q missing from meta: %v", want, ids)
 		}
@@ -2336,6 +2336,138 @@ func TestReportingSCORMAndLTIFlow(t *testing.T) {
 		t.Fatalf("unexpected authorize HTML: %s", authorizeResp.raw)
 	}
 	expectStatus(t, alice.delete("/api/v1/admin/lti-tools/"+toolID), http.StatusNoContent)
+}
+
+func TestNotificationsFlow(t *testing.T) {
+	mail := &testMailer{}
+	server, application := newTestServerWithMailer(t, mail)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "History"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobMe := bob.get("/api/v1/auth/me")
+	bobID, _ := bobMe.data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	expectStatus(t, bob.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "alice@example.com", "role": "student",
+	}), http.StatusForbidden)
+
+	// Announcement notifies enrolled students, not the author.
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/announcements", map[string]any{
+		"title": "Welcome", "body": "Course starts today",
+	}), http.StatusCreated)
+	list := bob.get("/api/v1/notifications")
+	expectStatus(t, list, http.StatusOK)
+	var items []any
+	items, _ = list.data["notifications"].([]any)
+	if len(items) != 1 || list.data["unread"] != float64(1) ||
+		items[0].(map[string]any)["type"] != "announcement.created" {
+		t.Fatalf("unexpected notifications: %s", list.raw)
+	}
+	if len(mail.messages) != 1 || mail.messages[0].To != "bob@example.com" ||
+		mail.messages[0].Subject != "New announcement: Welcome" {
+		t.Fatalf("unexpected notification emails: %+v", mail.messages)
+	}
+	aliceList := alice.get("/api/v1/notifications")
+	expectStatus(t, aliceList, http.StatusOK)
+	if list, _ := aliceList.data["notifications"].([]any); len(list) != 0 {
+		t.Fatalf("actor should not receive course notification: %s", aliceList.raw)
+	}
+	notifID, _ := items[0].(map[string]any)["id"].(string)
+	expectStatus(t, bob.post("/api/v1/notifications/"+notifID+"/read", map[string]any{}), http.StatusNoContent)
+	if count := bob.get("/api/v1/notifications/unread-count"); count.data["count"] != float64(0) {
+		t.Fatalf("unexpected unread count: %s", count.raw)
+	}
+
+	// Disable email delivery, then create a quiz: in-app only.
+	prefs := bob.put("/api/v1/notifications/preferences", map[string]any{"email_enabled": false})
+	expectStatus(t, prefs, http.StatusOK)
+	if prefs.data["email_enabled"] != false {
+		t.Fatalf("unexpected preferences: %s", prefs.raw)
+	}
+	mailCount := len(mail.messages)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/quizzes", map[string]any{"title": "Quiz 1"}), http.StatusCreated)
+	if len(mail.messages) != mailCount {
+		t.Fatalf("email should be disabled: %+v", mail.messages)
+	}
+
+	// Assignment creation + grading notify the student.
+	dueAt := time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{
+		"title": "Essay", "max_score": 20, "due_at": dueAt,
+	})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	expectStatus(t, bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "my essay"}), http.StatusOK)
+	expectStatus(t, alice.post("/api/v1/assignments/"+assignmentID+"/submissions/"+bobID+"/grade", map[string]any{
+		"grade": 17, "feedback": "Nice",
+	}), http.StatusOK)
+
+	// Forum discussion + reply notify course members/discussion author.
+	forum := alice.post("/api/v1/courses/"+courseID+"/forums", map[string]any{"title": "General"})
+	expectStatus(t, forum, http.StatusCreated)
+	forumID, _ := forum.data["id"].(string)
+	disc := bob.post("/api/v1/forums/"+forumID+"/discussions", map[string]any{"title": "Question", "body": "Help?"})
+	expectStatus(t, disc, http.StatusCreated)
+	discID, _ := disc.data["id"].(string)
+	expectStatus(t, alice.post("/api/v1/discussions/"+discID+"/posts", map[string]any{"body": "Answer"}), http.StatusCreated)
+
+	list = bob.get("/api/v1/notifications?limit=20")
+	expectStatus(t, list, http.StatusOK)
+	types := map[string]int{}
+	for _, raw := range list.data["notifications"].([]any) {
+		item := raw.(map[string]any)
+		types[item["type"].(string)]++
+	}
+	for _, want := range []string{"announcement.created", "quiz.created", "assignment.created", "assignment.graded", "forum.post.created"} {
+		if types[want] == 0 {
+			t.Errorf("missing notification type %q in %v", want, types)
+		}
+	}
+	// Mark all read and delete one notification.
+	expectStatus(t, bob.post("/api/v1/notifications/read-all", map[string]any{}), http.StatusNoContent)
+	afterRead := bob.get("/api/v1/notifications?limit=20")
+	if afterRead.data["unread"] != float64(0) {
+		t.Fatalf("expected no unread notifications: %s", afterRead.raw)
+	}
+	firstID, _ := afterRead.data["notifications"].([]any)[0].(map[string]any)["id"].(string)
+	expectStatus(t, bob.delete("/api/v1/notifications/"+firstID), http.StatusNoContent)
+	expectStatus(t, bob.delete("/api/v1/notifications/"+firstID), http.StatusNotFound)
+
+	// Reminder job creates one deduplicated deadline notification per student.
+	beforeReminder := len(bob.get("/api/v1/notifications?limit=100").data["notifications"].([]any))
+	for range 2 {
+		if _, err := application.Jobs.Enqueue(context.Background(), "notifications.reminders", nil, time.Time{}); err != nil {
+			t.Fatalf("enqueue reminders: %v", err)
+		}
+		if processed, err := application.Jobs.RunDue(context.Background()); err != nil || processed != 1 {
+			t.Fatalf("run reminders: processed=%d err=%v", processed, err)
+		}
+	}
+	finalList := bob.get("/api/v1/notifications?limit=100")
+	expectStatus(t, finalList, http.StatusOK)
+	finalItems := finalList.data["notifications"].([]any)
+	if len(finalItems) != beforeReminder+1 {
+		t.Fatalf("expected exactly one reminder notification, got delta %d", len(finalItems)-beforeReminder)
+	}
+	if finalItems[0].(map[string]any)["type"] != "deadline.reminder" {
+		t.Fatalf("expected newest notification to be a reminder: %++v", finalItems[0])
+	}
+	_ = mailCount
 }
 
 func ptr(s string) *string { return &s }

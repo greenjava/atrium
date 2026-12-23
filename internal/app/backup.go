@@ -111,6 +111,9 @@ func (a *App) configureJobs(ctx context.Context, jobsSvc *jobs.Service) error {
 			return err
 		}},
 		{"backup.auto", a.runAutoBackup},
+		{"notifications.reminders", func(ctx context.Context, _ json.RawMessage) error {
+			return a.sendDueReminders(ctx)
+		}},
 	}
 	for _, entry := range handlers {
 		if err := jobsSvc.Register(entry.jobType, entry.handler); err != nil {
@@ -124,6 +127,7 @@ func (a *App) configureJobs(ctx context.Context, jobsSvc *jobs.Service) error {
 		{"cleanup.identity", time.Hour},
 		{"cleanup.invitations", 24 * time.Hour},
 		{"cleanup.jobs", 24 * time.Hour},
+		{"notifications.reminders", time.Hour},
 	}
 	if a.cfg.BackupDir != "" {
 		schedules = append(schedules, struct {

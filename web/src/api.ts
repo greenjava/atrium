@@ -633,6 +633,7 @@ export interface LtiTool {
   deployment_id: string;
   initiate_login_url: string;
   launch_url: string;
+  jwks_url?: string;
   created_by: string;
   created_at: string;
 }
@@ -643,6 +644,7 @@ export interface LtiToolInput {
   deployment_id: string;
   initiate_login_url: string;
   launch_url: string;
+  jwks_url?: string;
 }
 
 export class ApiError extends Error {

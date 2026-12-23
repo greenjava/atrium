@@ -1,10 +1,12 @@
 package lti
 
 import (
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
@@ -37,6 +39,10 @@ func NewHandler(svc *Service) *Handler {
 // RegisterRoutes registers LTI routes wrapped by mw.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /api/v1/lti/jwks", h.jwks)
+	mux.HandleFunc("POST /api/v1/lti/token", h.token)
+	mux.HandleFunc("GET /api/v1/lti/nrps/memberships", h.memberships)
+	mux.HandleFunc("GET /api/v1/lti/ags/lineitems", h.lineItems)
+	mux.HandleFunc("POST /api/v1/lti/ags/lineitems/{lineItemID}/scores", h.submitScore)
 	mux.Handle("GET /api/v1/admin/lti-tools", mw(http.HandlerFunc(h.listAdmin)))
 	mux.Handle("POST /api/v1/admin/lti-tools", mw(http.HandlerFunc(h.create)))
 	mux.Handle("DELETE /api/v1/admin/lti-tools/{id}", mw(http.HandlerFunc(h.delete)))
@@ -64,6 +70,90 @@ func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+}
+
+func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, &OAuthError{Code: "invalid_request", Description: "Invalid form submission", Status: http.StatusBadRequest})
+		return
+	}
+	if r.FormValue("grant_type") != "client_credentials" {
+		writeOAuthError(w, &OAuthError{Code: "unsupported_grant_type", Description: "grant_type must be client_credentials", Status: http.StatusBadRequest})
+		return
+	}
+	if r.FormValue("client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+		writeOAuthError(w, &OAuthError{Code: "invalid_request", Description: "client_assertion_type must be jwt-bearer", Status: http.StatusBadRequest})
+		return
+	}
+	grant, err := h.svc.IssueAccessToken(r.Context(), TokenRequest{
+		ClientID: r.FormValue("client_id"), Scope: r.FormValue("scope"), Assertion: r.FormValue("client_assertion"),
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpapi.JSON(w, http.StatusOK, grant)
+}
+
+func bearerToken(r *http.Request) string {
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+}
+
+func (h *Handler) memberships(w http.ResponseWriter, r *http.Request) {
+	response, err := h.svc.CourseMemberships(r.Context(), bearerToken(r), r.URL.Query().Get("context_id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) lineItems(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.LineItems(r.Context(), bearerToken(r), r.URL.Query().Get("course_id"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, items)
+}
+
+func (h *Handler) submitScore(w http.ResponseWriter, r *http.Request) {
+	var in ScoreInput
+	if err := httpapi.DecodeJSON(w, r, &in); err != nil {
+		if httpapi.IsTooLarge(err) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body is too large", nil)
+			return
+		}
+		httpapi.BadRequest(w, "invalid_json", "Request body must be a valid JSON object", nil)
+		return
+	}
+	response, err := h.svc.SubmitScore(r.Context(), bearerToken(r), r.PathValue("lineItemID"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpapi.JSON(w, http.StatusOK, response)
+}
+
+func writeOAuthError(w http.ResponseWriter, oauthErr *OAuthError) {
+	status := oauthErr.Status
+	if status == 0 {
+		status = http.StatusUnauthorized
+	}
+	if status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", `Bearer error="`+oauthErr.Code+`"`)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": oauthErr.Code, "error_description": oauthErr.Description,
+	})
 }
 
 func (h *Handler) listAdmin(w http.ResponseWriter, r *http.Request) {
@@ -183,6 +273,11 @@ func formOrigin(raw string) string {
 
 func writeServiceError(w http.ResponseWriter, err error) {
 	var validation *ValidationError
+	var oauthErr *OAuthError
+	if errors.As(err, &oauthErr) {
+		writeOAuthError(w, oauthErr)
+		return
+	}
 	switch {
 	case errors.As(err, &validation):
 		httpapi.BadRequest(w, "validation_error", "Validation failed", validation.Fields)
@@ -190,6 +285,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
 	case errors.Is(err, ErrToolNotFound):
 		httpapi.NotFound(w, "lti_tool_not_found", "LTI tool not found")
+	case errors.Is(err, ErrLineItemNotFound):
+		httpapi.NotFound(w, "lti_line_item_not_found", "LTI line item not found")
 	case errors.Is(err, courseaccess.ErrNotFound):
 		httpapi.NotFound(w, "course_not_found", "Course not found")
 	default:

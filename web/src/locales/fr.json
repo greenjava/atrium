@@ -399,7 +399,8 @@
     "webhookDeleteConfirm": "Supprimer ce webhook ?",
     "webhookDeliveries": "Livraisons récentes",
     "webhookDeliveriesEmpty": "Aucune livraison pour le moment.",
-    "webhookAttempts": "Tentatives"
+    "webhookAttempts": "Tentatives",
+    "ltiJwksUrl": "URL JWKS de l’outil (pour NRPS/AGS)"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",
@@ -456,7 +457,8 @@
     "file_not_found": "Fichier introuvable.",
     "question_attachment_not_found": "Pièce jointe de la question introuvable.",
     "webhook_not_found": "Webhook introuvable.",
-    "auth_saml_failed": "Échec de l’authentification SAML."
+    "auth_saml_failed": "Échec de l’authentification SAML.",
+    "lti_line_item_not_found": "Élément de notation LTI introuvable."
   },
   "reports": {
     "open": "Rapports",

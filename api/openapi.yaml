@@ -1793,6 +1793,140 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /lti/token:
+    post:
+      summary: LTI 1.3 OAuth2 client_credentials token endpoint
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id, scope, client_assertion_type, client_assertion]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [client_credentials]
+                client_id:
+                  type: string
+                scope:
+                  type: string
+                  description: Space-separated LTI Advantage scopes
+                client_assertion_type:
+                  type: string
+                  enum: [urn:ietf:params:oauth:client-assertion-type:jwt-bearer]
+                client_assertion:
+                  type: string
+      responses:
+        '200':
+          description: Access token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, scope]
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+                  scope:
+                    type: string
+        '400':
+          description: OAuth error
+        '401':
+          description: Invalid client assertion
+  /lti/nrps/memberships:
+    get:
+      summary: LTI Names and Roles Provisioning Service memberships
+      security:
+        - ltiBearer: []
+      parameters:
+        - name: context_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: NRPS membership container
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Invalid token
+        '403':
+          description: Insufficient scope
+  /lti/ags/lineitems:
+    get:
+      summary: LTI Assignment and Grade Services line items for a course
+      security:
+        - ltiBearer: []
+      parameters:
+        - name: course_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: AGS line items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '401':
+          description: Invalid token
+        '403':
+          description: Insufficient scope
+  /lti/ags/lineitems/{lineItemID}/scores:
+    parameters:
+      - name: lineItemID
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: LTI AGS score passback
+      security:
+        - ltiBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, scoreGiven, scoreMaximum]
+              properties:
+                userId:
+                  type: string
+                scoreGiven:
+                  type: number
+                scoreMaximum:
+                  type: number
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Score stored
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          description: Invalid token
+        '403':
+          description: Insufficient scope
+        '404':
+          $ref: '#/components/responses/Error'
   /lti/tools:
     get:
       summary: List LTI tools available in the caller organization
@@ -3792,6 +3926,9 @@ components:
     scimBearer:
       type: http
       scheme: bearer
+    ltiBearer:
+      type: http
+      scheme: bearer
     cookieAuth:
       type: apiKey
       in: cookie
@@ -5111,6 +5248,8 @@ components:
         initiate_login_url:
           type: string
         launch_url:
+          type: string
+        jwks_url:
           type: string
         created_by:
           type: string

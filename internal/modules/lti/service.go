@@ -34,8 +34,9 @@ const ltiClaimPrefix = "https://purl.imsglobal.org/spec/lti/claim/"
 
 // Sentinel errors.
 var (
-	ErrForbidden    = errors.New("lti: forbidden")
-	ErrToolNotFound = errors.New("lti: tool not found")
+	ErrForbidden        = errors.New("lti: forbidden")
+	ErrToolNotFound     = errors.New("lti: tool not found")
+	ErrLineItemNotFound = errors.New("lti: line item not found")
 )
 
 // ValidationError carries per-field validation messages.
@@ -54,6 +55,7 @@ type Tool struct {
 	DeploymentID     string `json:"deployment_id"`
 	InitiateLoginURL string `json:"initiate_login_url"`
 	LaunchURL        string `json:"launch_url"`
+	JWKSURL          string `json:"jwks_url,omitempty"`
 	CreatedBy        string `json:"created_by"`
 	CreatedAt        string `json:"created_at"`
 }
@@ -65,6 +67,7 @@ type ToolInput struct {
 	DeploymentID     string `json:"deployment_id"`
 	InitiateLoginURL string `json:"initiate_login_url"`
 	LaunchURL        string `json:"launch_url"`
+	JWKSURL          string `json:"jwks_url"`
 }
 
 // AuthorizeInput contains the parameters returned by the tool during OIDC login.
@@ -103,11 +106,18 @@ func Manifest() module.Manifest {
 
 // Migrations returns this module's SQL migrations.
 func Migrations() []database.Migration {
-	raw, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
 	if err != nil {
 		panic(fmt.Sprintf("lti: read migration 0001: %v", err))
 	}
-	return []database.Migration{{Module: "lti", Version: 1, Name: "init", SQL: string(raw)}}
+	second, err := migrationsFS.ReadFile("migrations/0002_advantage.sql")
+	if err != nil {
+		panic(fmt.Sprintf("lti: read migration 0002: %v", err))
+	}
+	return []database.Migration{
+		{Module: "lti", Version: 1, Name: "init", SQL: string(first)},
+		{Module: "lti", Version: 2, Name: "advantage", SQL: string(second)},
+	}
 }
 
 // Service implements LTI 1.3 tool management and launches.
@@ -117,6 +127,8 @@ type Service struct {
 	audit     audit.Recorder
 	publicURL string
 	now       func() time.Time
+	members   MembershipSource
+	lineItems LineItemSource
 
 	keyMu   sync.Mutex
 	key     *rsa.PrivateKey
@@ -151,7 +163,7 @@ func (s *Service) AvailableTools(ctx context.Context, p auth.Principal) ([]Tool,
 
 func (s *Service) listTools(ctx context.Context, orgID string) ([]Tool, error) {
 	rows, err := s.db.QueryContext(ctx, s.db.Rebind(
-		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, created_by, created_at
+		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, jwks_url, created_by, created_at
 		 FROM lti_tools WHERE org_id = ? ORDER BY name, id`), orgID)
 	if err != nil {
 		return nil, fmt.Errorf("lti: list tools: %w", err)
@@ -161,7 +173,7 @@ func (s *Service) listTools(ctx context.Context, orgID string) ([]Tool, error) {
 	for rows.Next() {
 		var t Tool
 		if err := rows.Scan(&t.ID, &t.OrgID, &t.Name, &t.ClientID, &t.DeploymentID,
-			&t.InitiateLoginURL, &t.LaunchURL, &t.CreatedBy, &t.CreatedAt); err != nil {
+			&t.InitiateLoginURL, &t.LaunchURL, &t.JWKSURL, &t.CreatedBy, &t.CreatedAt); err != nil {
 			return nil, fmt.Errorf("lti: scan tool: %w", err)
 		}
 		out = append(out, t)
@@ -184,10 +196,10 @@ func (s *Service) CreateTool(ctx context.Context, p auth.Principal, in ToolInput
 	tool.ID = idgen.New()
 	tool.CreatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx, s.db.Rebind(
-		`INSERT INTO lti_tools (id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, created_by, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		`INSERT INTO lti_tools (id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, jwks_url, created_by, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		tool.ID, tool.OrgID, tool.Name, tool.ClientID, tool.DeploymentID,
-		tool.InitiateLoginURL, tool.LaunchURL, tool.CreatedBy, tool.CreatedAt)
+		tool.InitiateLoginURL, tool.LaunchURL, tool.JWKSURL, tool.CreatedBy, tool.CreatedAt)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return Tool{}, &ValidationError{Fields: map[string]string{"client_id": "must be unique in the organization"}}
@@ -246,9 +258,13 @@ func validateTool(orgID, actorID string, in ToolInput) (Tool, map[string]string)
 	if !validHTTPURL(launchURL) {
 		fields["launch_url"] = "must be an http(s) URL"
 	}
+	jwksURL := strings.TrimSpace(in.JWKSURL)
+	if jwksURL != "" && !validHTTPURL(jwksURL) {
+		fields["jwks_url"] = "must be an http(s) URL"
+	}
 	return Tool{
 		OrgID: orgID, Name: name, ClientID: clientID, DeploymentID: deploymentID,
-		InitiateLoginURL: initiateURL, LaunchURL: launchURL, CreatedBy: actorID,
+		InitiateLoginURL: initiateURL, LaunchURL: launchURL, JWKSURL: jwksURL, CreatedBy: actorID,
 	}, fields
 }
 
@@ -263,10 +279,10 @@ func validHTTPURL(raw string) bool {
 func (s *Service) loadTool(ctx context.Context, orgID, toolID string) (Tool, error) {
 	var t Tool
 	err := s.db.QueryRowContext(ctx, s.db.Rebind(
-		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, created_by, created_at
+		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, jwks_url, created_by, created_at
 		 FROM lti_tools WHERE id = ? AND org_id = ?`), toolID, orgID).
 		Scan(&t.ID, &t.OrgID, &t.Name, &t.ClientID, &t.DeploymentID,
-			&t.InitiateLoginURL, &t.LaunchURL, &t.CreatedBy, &t.CreatedAt)
+			&t.InitiateLoginURL, &t.LaunchURL, &t.JWKSURL, &t.CreatedBy, &t.CreatedAt)
 	if database.IsNoRows(err) {
 		return Tool{}, ErrToolNotFound
 	}
@@ -279,10 +295,10 @@ func (s *Service) loadTool(ctx context.Context, orgID, toolID string) (Tool, err
 func (s *Service) toolByClientID(ctx context.Context, orgID, clientID string) (Tool, error) {
 	var t Tool
 	err := s.db.QueryRowContext(ctx, s.db.Rebind(
-		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, created_by, created_at
+		`SELECT id, org_id, name, client_id, deployment_id, initiate_login_url, launch_url, jwks_url, created_by, created_at
 		 FROM lti_tools WHERE org_id = ? AND client_id = ?`), orgID, clientID).
 		Scan(&t.ID, &t.OrgID, &t.Name, &t.ClientID, &t.DeploymentID,
-			&t.InitiateLoginURL, &t.LaunchURL, &t.CreatedBy, &t.CreatedAt)
+			&t.InitiateLoginURL, &t.LaunchURL, &t.JWKSURL, &t.CreatedBy, &t.CreatedAt)
 	if database.IsNoRows(err) {
 		return Tool{}, ErrToolNotFound
 	}
@@ -404,6 +420,14 @@ func (s *Service) Authorize(ctx context.Context, p auth.Principal, in AuthorizeI
 			"id": courseID, "title": ref.Title, "type": []string{"CourseSection"},
 		},
 		ltiClaimPrefix + "roles": []string{role},
+		"https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice": map[string]any{
+			"context_memberships_url": s.publicURL + "/api/v1/lti/nrps/memberships?context_id=" + url.QueryEscape(courseID),
+			"service_versions":        []string{"2.0"},
+		},
+		"https://purl.imsglobal.org/spec/lti-ags/claim/endpoint": map[string]any{
+			"scope":     []string{ScopeAGSLineItem, ScopeAGSScore},
+			"lineitems": s.publicURL + "/api/v1/lti/ags/lineitems?course_id=" + url.QueryEscape(courseID),
+		},
 	}
 	idToken, err := jwt.Signed(signer).Claims(claims).Serialize()
 	if err != nil {

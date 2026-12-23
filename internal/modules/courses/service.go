@@ -831,6 +831,23 @@ func (s *Service) CourseUserIDs(ctx context.Context, courseID string) ([]string,
 	return ids, nil
 }
 
+// CourseMembersForOrg returns enrolled members for internal service adapters
+// after verifying the course belongs to the organization.
+func (s *Service) CourseMembersForOrg(ctx context.Context, orgID, courseID string) ([]Enrolment, error) {
+	course, err := s.repo.GetCourse(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	if course.OrgID != orgID {
+		return nil, ErrCourseNotFound
+	}
+	enrolments, err := s.repo.ListEnrolments(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	return s.enrichEnrolments(ctx, enrolments), nil
+}
+
 // Enrol enrols a user in a course by email.
 func (s *Service) Enrol(ctx context.Context, p auth.Principal, courseID string, in EnrolInput) (Enrolment, error) {
 	if _, err := s.getCourse(ctx, p, courseID); err != nil {

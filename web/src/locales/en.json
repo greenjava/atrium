@@ -399,7 +399,8 @@
     "webhookDeleteConfirm": "Delete this webhook?",
     "webhookDeliveries": "Recent deliveries",
     "webhookDeliveriesEmpty": "No deliveries yet.",
-    "webhookAttempts": "Attempts"
+    "webhookAttempts": "Attempts",
+    "ltiJwksUrl": "Tool JWKS URL (for NRPS/AGS)"
   },
   "errors": {
     "auth_invalid_credentials": "Invalid email or password.",
@@ -456,7 +457,8 @@
     "file_not_found": "File not found.",
     "question_attachment_not_found": "Question attachment not found.",
     "webhook_not_found": "Webhook not found.",
-    "auth_saml_failed": "SAML authentication failed."
+    "auth_saml_failed": "SAML authentication failed.",
+    "lti_line_item_not_found": "LTI line item not found."
   },
   "reports": {
     "open": "Reports",

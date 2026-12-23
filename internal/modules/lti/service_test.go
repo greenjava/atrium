@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -156,6 +157,14 @@ func TestToolManagementAndLaunchFlow(t *testing.T) {
 	contextClaim, _ := claims[ltiClaimPrefix+"context"].(map[string]any)
 	if contextClaim["id"] != "course1" || contextClaim["title"] != "Mathematics" {
 		t.Fatalf("unexpected context claim: %+v", contextClaim)
+	}
+	nrpsClaim, _ := claims["https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice"].(map[string]any)
+	if !strings.Contains(nrpsClaim["context_memberships_url"].(string), "context_id=course1") {
+		t.Fatalf("unexpected NRPS claim: %+v", nrpsClaim)
+	}
+	agsClaim, _ := claims["https://purl.imsglobal.org/spec/lti-ags/claim/endpoint"].(map[string]any)
+	if !strings.Contains(agsClaim["lineitems"].(string), "course_id=course1") {
+		t.Fatalf("unexpected AGS claim: %+v", agsClaim)
 	}
 	roles, _ := claims[ltiClaimPrefix+"roles"].([]any)
 	if len(roles) != 1 || roles[0] != "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner" {

@@ -252,6 +252,10 @@ func NewWithMailer(ctx context.Context, cfg config.Config, logger *slog.Logger, 
 		courses: coursesSvc, gradebook: gradebookSvc, assignments: assignmentsSvc, quizzes: quizzesSvc,
 	}, recorder)
 	ltiSvc := lti.NewService(db, coursesSvc, recorder, cfg.PublicURL)
+	ltiSvc.SetAdvantageSources(
+		ltiMembershipSource{courses: coursesSvc},
+		ltiLineItemSource{courses: coursesSvc, assignments: assignmentsSvc},
+	)
 	notificationsSvc := notifications.NewService(db, identitySvc, mailClient, recorder, logger)
 	notifier := notificationAdapter{svc: notificationsSvc, courses: coursesSvc}
 	announcementsSvc.SetNotifier(notifier)

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,7 +27,10 @@ import (
 	"testing"
 	"time"
 
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	platformbackup "github.com/jwaechter/atrium/internal/platform/backup"
+
 	"github.com/jwaechter/atrium/internal/platform/config"
 	"github.com/jwaechter/atrium/internal/platform/mailer"
 	"github.com/jwaechter/atrium/internal/platform/totp"
@@ -3281,6 +3286,192 @@ func TestSAMLProviderWiringFlow(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "https://idp.example/sso?SAMLRequest=") {
 		t.Fatalf("unexpected SAML login redirect: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestLTIAdvantageFlow(t *testing.T) {
+	toolKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk := jose.JSONWebKey{Key: &toolKey.PublicKey, KeyID: "tool-key", Algorithm: "RS256", Use: "sig"}
+	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []jose.JSONWebKey{jwk}})
+	}))
+	defer jwksServer.Close()
+	server, _ := newTestServer(t)
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	course := alice.post("/api/v1/courses", map[string]any{"title": "LTI Course"})
+	expectStatus(t, course, http.StatusCreated)
+	courseID, _ := course.data["id"].(string)
+	bob := newTestClient(t, server.URL)
+	regBob := bob.post("/api/v1/auth/register", map[string]any{
+		"email": "bob@example.com", "password": "password123", "display_name": "Bob",
+	})
+	expectStatus(t, regBob, http.StatusCreated)
+	bob.setCSRF(regBob)
+	bobID, _ := bob.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+	expectStatus(t, alice.post("/api/v1/courses/"+courseID+"/enrolments", map[string]any{
+		"email": "bob@example.com", "role": "student",
+	}), http.StatusCreated)
+	assignment := alice.post("/api/v1/courses/"+courseID+"/assignments", map[string]any{"title": "Lab", "max_score": 20})
+	expectStatus(t, assignment, http.StatusCreated)
+	assignmentID, _ := assignment.data["id"].(string)
+	expectStatus(t, bob.put("/api/v1/assignments/"+assignmentID+"/submission", map[string]any{"content": "work"}), http.StatusOK)
+
+	tool := alice.post("/api/v1/admin/lti-tools", map[string]any{
+		"name": "Advantage Tool", "client_id": "adv-client", "deployment_id": "adv-deploy",
+		"initiate_login_url": "https://tool.example.com/lti/login",
+		"launch_url":         "https://tool.example.com/lti/launch",
+		"jwks_url":           jwksServer.URL + "/keys",
+	})
+	expectStatus(t, tool, http.StatusCreated)
+	if tool.data["jwks_url"] != jwksServer.URL+"/keys" {
+		t.Fatalf("unexpected tool: %s", tool.raw)
+	}
+
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.RS256,
+		Key:       jose.JSONWebKey{Key: toolKey, KeyID: "tool-key", Algorithm: "RS256"},
+	}, (&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signAssertion := func(jti string) string {
+		now := time.Now()
+		token, err := jwt.Signed(signer).Claims(map[string]any{
+			"iss": "adv-client", "sub": "adv-client", "aud": "http://localhost:8080",
+			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": jti,
+		}).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	requestToken := func(scope, assertion string) (int, map[string]any) {
+		resp, err := http.PostForm(server.URL+"/api/v1/lti/token", url.Values{
+			"grant_type":            {"client_credentials"},
+			"client_id":             {"adv-client"},
+			"scope":                 {scope},
+			"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"},
+			"client_assertion":      {assertion},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var payload map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&payload)
+		return resp.StatusCode, payload
+	}
+	const (
+		nrpsScope = "https://purl.imsglobal.org/spec/lti-nrps/scope/contextmembership.readonly"
+		agsList   = "https://purl.imsglobal.org/spec/lti-ags/scope/lineitem"
+		agsScore  = "https://purl.imsglobal.org/spec/lti-ags/scope/score"
+	)
+	status, tokenBody := requestToken(nrpsScope+" "+agsList+" "+agsScore, signAssertion("jti-1"))
+	if status != http.StatusOK || tokenBody["access_token"] == "" {
+		t.Fatalf("token request failed: %d %+v", status, tokenBody)
+	}
+	accessToken, _ := tokenBody["access_token"].(string)
+	getWithToken := func(path string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw
+	}
+	status, raw := getWithToken("/api/v1/lti/nrps/memberships?context_id=" + courseID)
+	if status != http.StatusOK {
+		t.Fatalf("NRPS status=%d body=%s", status, raw)
+	}
+	var nrps struct {
+		Context map[string]any   `json:"context"`
+		Members []map[string]any `json:"members"`
+	}
+	if err := json.Unmarshal(raw, &nrps); err != nil {
+		t.Fatal(err)
+	}
+	if nrps.Context["id"] != courseID || len(nrps.Members) != 1 || nrps.Members[0]["user_id"] != bobID ||
+		nrps.Members[0]["email"] != "bob@example.com" {
+		t.Fatalf("unexpected NRPS response: %s", raw)
+	}
+	status, raw = getWithToken("/api/v1/lti/ags/lineitems?course_id=" + courseID)
+	if status != http.StatusOK {
+		t.Fatalf("AGS lineitems status=%d body=%s", status, raw)
+	}
+	var lineItems []map[string]any
+	if err := json.Unmarshal(raw, &lineItems); err != nil || len(lineItems) != 1 || lineItems[0]["label"] != "Lab" ||
+		lineItems[0]["scoreMaximum"] != float64(20) {
+		t.Fatalf("unexpected AGS lineitems: %s", raw)
+	}
+	scoreBody, _ := json.Marshal(map[string]any{
+		"userId": bobID, "scoreGiven": 18, "scoreMaximum": 20, "comment": "LTI score",
+	})
+	scoreReq, err := http.NewRequest(http.MethodPost,
+		server.URL+"/api/v1/lti/ags/lineitems/assignment:"+assignmentID+"/scores", bytes.NewReader(scoreBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoreReq.Header.Set("Authorization", "Bearer "+accessToken)
+	scoreReq.Header.Set("Content-Type", "application/json")
+	scoreResp, err := http.DefaultClient.Do(scoreReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoreRaw, _ := io.ReadAll(scoreResp.Body)
+	_ = scoreResp.Body.Close()
+	if scoreResp.StatusCode != http.StatusOK {
+		t.Fatalf("AGS score status=%d body=%s", scoreResp.StatusCode, scoreRaw)
+	}
+	detail := alice.get("/api/v1/assignments/" + assignmentID)
+	expectStatus(t, detail, http.StatusOK)
+	submissions, _ := detail.data["submissions"].([]any)
+	if len(submissions) != 1 || submissions[0].(map[string]any)["grade"] != float64(18) {
+		t.Fatalf("AGS grade not applied: %s", detail.raw)
+	}
+	// NRPS-only token cannot read AGS line items.
+	status, nrpsOnly := requestToken(nrpsScope, signAssertion("jti-2"))
+	if status != http.StatusOK {
+		t.Fatalf("nrps token status=%d %+v", status, nrpsOnly)
+	}
+	onlyToken, _ := nrpsOnly["access_token"].(string)
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/lti/ags/lineitems?course_id="+courseID, nil)
+	req.Header.Set("Authorization", "Bearer "+onlyToken)
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected insufficient_scope 403, got %d", resp2.StatusCode)
+	}
+	// Invalid signature is rejected.
+	otherKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	otherSigner, _ := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.RS256,
+		Key:       jose.JSONWebKey{Key: otherKey, KeyID: "tool-key", Algorithm: "RS256"},
+	}, (&jose.SignerOptions{}).WithType("JWT"))
+	now := time.Now()
+	otherToken, _ := jwt.Signed(otherSigner).Claims(map[string]any{
+		"iss": "adv-client", "sub": "adv-client", "aud": "http://localhost:8080",
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "jti-3",
+	}).Serialize()
+	if status, _ := requestToken(nrpsScope, otherToken); status != http.StatusUnauthorized {
+		t.Fatalf("expected invalid signature 401, got %d", status)
 	}
 }
 

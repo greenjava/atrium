@@ -40,6 +40,7 @@ export function AdminPage() {
   const [ltiDeploymentId, setLtiDeploymentId] = useState('');
   const [ltiInitiateUrl, setLtiInitiateUrl] = useState('');
   const [ltiLaunchUrl, setLtiLaunchUrl] = useState('');
+  const [ltiJwksUrl, setLtiJwksUrl] = useState('');
   const [webhooks, setWebhooks] = useState<Webhook[] | null>(null);
   const [deliveries, setDeliveries] = useState<WebhookDelivery[] | null>(null);
   const [webhookUrl, setWebhookUrl] = useState('');
@@ -215,12 +216,14 @@ export function AdminPage() {
         deployment_id: ltiDeploymentId,
         initiate_login_url: ltiInitiateUrl,
         launch_url: ltiLaunchUrl,
+        jwks_url: ltiJwksUrl,
       });
       setLtiName('');
       setLtiClientId('');
       setLtiDeploymentId('');
       setLtiInitiateUrl('');
       setLtiLaunchUrl('');
+      setLtiJwksUrl('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -790,6 +793,14 @@ export function AdminPage() {
               type="url"
               value={ltiLaunchUrl}
               onChange={(event) => setLtiLaunchUrl(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{t('admin.ltiJwksUrl')}</span>
+            <input
+              type="url"
+              value={ltiJwksUrl}
+              onChange={(event) => setLtiJwksUrl(event.target.value)}
             />
           </label>
           <div className="form-actions">

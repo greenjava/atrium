@@ -114,6 +114,28 @@ configuration in `/etc/atrium/atrium.env`. See
 [`docs/RELEASING.md`](docs/RELEASING.md) for the release process and artifact
 verification steps.
 
+## Desktop tray
+
+`atrium-tray` runs the same embedded server with a system tray/menu bar icon
+and menu actions to open Atrium, open the data folder, open the log file and
+quit gracefully:
+
+- Linux packages install `atrium-tray` with an application menu entry while
+  keeping the systemd service available; Linux tray support follows the
+  StatusNotifier/AppIndicator specification (GNOME needs an AppIndicator
+  extension).
+- Windows MSI installers add Start Menu and Desktop shortcuts to
+  `atrium-tray.exe`, which runs without a console window.
+- macOS archives contain an `Atrium.app` bundle with a menu bar icon.
+
+By default the tray starts the server on `127.0.0.1:8080`, opens the web
+interface in the default browser and stores its database, uploads, plugins and
+backups in `~/.local/share/atrium` (Linux), `~/Library/Application Support/Atrium`
+(macOS) or `%LOCALAPPDATA%\Atrium` (Windows). Pass `--no-browser` or set
+`ATRIUM_TRAY_NO_BROWSER=1` to disable auto-opening, and use
+`ATRIUM_DESKTOP_DATA_DIR` or the standard `ATRIUM_*` variables to override
+paths. For local development, `make tray-build` builds `bin/atrium-tray`.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -544,7 +566,9 @@ a module or extension point.
 ## Testing and guardrails
 
 The project treats tests as the contract that makes AI-assisted changes safe.
-`make check` (and GitHub Actions CI) runs:
+Local `make check` runs Go formatting/vet/lint, race tests and frontend checks;
+GitHub Actions CI additionally covers PostgreSQL, release scripts, macOS tray
+builds and PR metadata checks. The combined checks include:
 
 - Go formatting check, `go vet`, and `golangci-lint`;
 - Go unit and integration tests with the race detector (`go test -race ./...`);
@@ -558,10 +582,9 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - architecture import-boundary tests;
 - plugin runtime tests: manifest validation, sandbox timeout recovery,
   example plugin actions, event dispatch and per-plugin storage persistence;
-- local `make check`: Go and web checks only; release metadata checks run
-  through `make release-check` and release package scripts are tested by CI;
-- CI `workflow-scripts`: release metadata and packaging tests (including
-  nFPM template builds); the release workflow validates metadata, packages
+- desktop tray environment, URL/opener and server lifecycle tests;
+- release metadata and packaging tests (including nFPM template builds and
+  macOS app bundle assembly); the release workflow validates metadata, packages
   archives, packages and container images and publishes on version tags (see
   [`docs/RELEASING.md`](docs/RELEASING.md));
 - translation key and placeholder parity tests between `en.json` and `fr.json`;
@@ -575,8 +598,9 @@ checks), `go-tests` (race tests with coverage artifact), `postgres-tests`
 (race suite against PostgreSQL 17 with isolated schemas), `ts-quality` (Biome
 check, TypeScript checks, build), `build-and-smoke` (single binary serving
 SPA, API and example plugins), `security` (`govulncheck`, `npm audit`),
-`workflow-scripts` (release metadata and packaging tests) and `PR checks`
-(title format and PR template sections). See
+`workflow-scripts` (release metadata and packaging tests), `macos-tray`
+(macOS tray cgo build and tests) and `PR checks` (title format and PR template
+sections). See
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for the PR and CodeRabbit workflow and
 [`docs/RELEASING.md`](docs/RELEASING.md) for the tagged release process.
 

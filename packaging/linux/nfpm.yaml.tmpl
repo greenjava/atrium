@@ -20,6 +20,18 @@ contents:
     dst: "/usr/bin/atrium"
     file_info:
       mode: 0755
+  - src: @TRAY_BINARY@
+    dst: "/usr/bin/atrium-tray"
+    file_info:
+      mode: 0755
+  - src: @DESKTOP_FILE@
+    dst: "/usr/share/applications/atrium.desktop"
+    file_info:
+      mode: 0644
+  - src: @ICON_FILE@
+    dst: "/usr/share/icons/hicolor/512x512/apps/atrium.png"
+    file_info:
+      mode: 0644
   - src: @README@
     dst: "/usr/share/doc/atrium/README.md"
     file_info:

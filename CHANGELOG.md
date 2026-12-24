@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/etc/atrium/atrium.env` configuration, per-user Windows `.msi` installers
   and a multi-architecture container image for releases, alongside the simple
   binary archives.
+- A universal `atrium-tray` desktop application for Linux, macOS and Windows
+  with a tray menu to open Atrium, open the data folder or log file and quit,
+  packaged with Linux desktop entries, Windows MSI shortcuts and a macOS
+  `Atrium.app` bundle.
 
 ## [0.1.0] - 2026-12-24
 

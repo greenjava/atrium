@@ -44,10 +44,17 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           retention-days: 3
 
-  build:
-    name: Build and smoke test release
-    runs-on: ubuntu-latest
+  tray-macos:
+    name: Build macOS tray (${{ matrix.goarch }})
     needs: [verify]
+    strategy:
+      matrix:
+        include:
+          - goarch: amd64
+            runner: macos-15-intel
+          - goarch: arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +75,67 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
+      - name: Build tray binary
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          build_date="$(git show -s --format=%cI "$COMMIT")"
+          dir="tray-prebuilt/darwin_${TARGET_GOARCH}"
+          mkdir -p "$dir"
+          CGO_ENABLED=1 GOOS=darwin GOARCH="$TARGET_GOARCH" go build \
+            -trimpath \
+            -buildvcs=true \
+            -ldflags "-s -w -X github.com/jwaechter/atrium/internal/platform/version.Version=${VERSION} -X github.com/jwaechter/atrium/internal/platform/version.Commit=${COMMIT} -X github.com/jwaechter/atrium/internal/platform/version.BuildDate=${build_date}" \
+            -o "$dir/atrium-tray" \
+            ./cmd/atrium-tray
+          file "$dir/atrium-tray"
+
+      - name: Upload macOS tray binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: tray-darwin-${{ matrix.goarch }}
+          path: tray-prebuilt/darwin_${{ matrix.goarch }}/atrium-tray
+          retention-days: 3
+
+  build:
+    name: Build and smoke test release
+    runs-on: ubuntu-latest
+    needs: [verify, tray-macos]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Download macOS tray amd64
+        uses: actions/download-artifact@v4
+        with:
+          name: tray-darwin-amd64
+          path: tray-prebuilt/darwin_amd64
+
+      - name: Download macOS tray arm64
+        uses: actions/download-artifact@v4
+        with:
+          name: tray-darwin-arm64
+          path: tray-prebuilt/darwin_arm64
+
       - name: Install nfpm
         run: |
           dest="$(.github/scripts/install_nfpm.sh "$NFPM_VERSION" "$RUNNER_TEMP/tools")"
@@ -80,7 +148,8 @@ jobs:
         run: |
           BUILD_DATE="$(git show -s --format=%cI "$COMMIT")"
           .github/scripts/package_release.py "$VERSION" dist "$BUILD_DATE" \
-            --docker-context docker-context
+            --docker-context docker-context \
+            --tray-prebuilt-dir tray-prebuilt
 
       - name: Smoke test Linux archive
         env:

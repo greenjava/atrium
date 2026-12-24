@@ -3,8 +3,9 @@ BIN := bin/atrium
 GOFLAGS ?=
 COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+TRAY_PREBUILT_DIR ?=
 
-.PHONY: setup web-install web-build build run dev test test-race test-cover fmt-check lint check clean examples-build demo-plugins release-check release-build
+.PHONY: setup web-install web-build build tray-build run dev test test-race test-cover fmt-check lint check clean examples-build demo-plugins release-check release-build
 
 setup:
 	go mod download
@@ -19,6 +20,10 @@ web-build:
 build: web-build
 	@mkdir -p bin
 	go build -o $(BIN) ./cmd/atrium
+
+tray-build: web-build
+	@mkdir -p bin
+	go build -o bin/atrium-tray ./cmd/atrium-tray
 
 run: web-build
 	go run ./cmd/atrium serve
@@ -74,4 +79,4 @@ release-check:
 	python3 .github/scripts/release_meta.py --tag "$(TAG)" >/dev/null
 
 release-build: release-check web-build
-	COMMIT="$(COMMIT)" .github/scripts/package_release.py "$(TAG)" dist "$(BUILD_DATE)"
+	COMMIT="$(COMMIT)" .github/scripts/package_release.py "$(TAG)" dist "$(BUILD_DATE)" $(if $(TRAY_PREBUILT_DIR),--tray-prebuilt-dir "$(TRAY_PREBUILT_DIR)")

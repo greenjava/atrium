@@ -55,6 +55,11 @@ reviews:
       instructions: |
         Check endpoint, parameter, schema, error and authentication docs match
         the Go handlers and tests; flag undocumented contract changes.
+    - path: 'cmd/atrium-tray/*.go'
+      instructions: |
+        Check server lifecycle and graceful shutdown, log/data directory
+        permissions, browser/path opener argument safety, tray callback
+        concurrency and cross-platform behavior.
 
 chat:
   auto_reply: true

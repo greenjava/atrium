@@ -15,7 +15,7 @@ Each release publishes these artifacts:
 | Artifact | Names |
 | --- | --- |
 | Linux archives | `atrium_<version>_linux_<arch>.tar.gz` |
-| macOS archives | `atrium_<version>_darwin_<arch>.tar.gz` |
+| macOS archives | `atrium_<version>_darwin_<arch>.tar.gz` (includes `Atrium.app`) |
 | Windows archives | `atrium_<version>_windows_<arch>.zip` |
 | Linux packages | `atrium_<version>_linux_<arch>.deb`, `atrium_<version>_linux_<arch>.rpm` |
 | Windows installer | `atrium_<version>_windows_<arch>_setup.msi` |
@@ -23,14 +23,18 @@ Each release publishes these artifacts:
 | Container image | `ghcr.io/greenjava/atrium:<version>`, `:v<version>`, `:latest` (final releases only) |
 
 Supported binaries and packages: Linux `amd64`/`arm64`, macOS `amd64`/`arm64`
-and Windows `amd64`/`arm64`. Every archive contains the `atrium` binary
-(`atrium.exe` on Windows), `README.md`, `CHANGELOG.md` and `LICENSE` in a
+and Windows `amd64`/`arm64`. `atrium-tray` provides the desktop tray application
+on all three platforms. Every archive contains the `atrium` binary
+(`atrium.exe` on Windows), `atrium-tray` (`atrium-tray.exe` on Windows, or
+`Atrium.app` on macOS), `README.md`, `CHANGELOG.md` and `LICENSE` in a
 versioned top-level directory. The checksum file covers every archive, package
 and installer; the container image is distributed separately via GHCR.
 
 Linux packages also include:
 
-- `/usr/bin/atrium`
+- `/usr/bin/atrium` and `/usr/bin/atrium-tray`
+- `/usr/share/applications/atrium.desktop`
+- `/usr/share/icons/hicolor/512x512/apps/atrium.png`
 - `/usr/share/doc/atrium/{README.md,CHANGELOG.md,LICENSE}`
 - `/usr/lib/systemd/system/atrium.service`
 - `/etc/atrium/atrium.env` (marked as a configuration file to preserve local
@@ -40,10 +44,16 @@ The `atrium.service` unit runs with a systemd dynamic user, stores persistent
 data in `/var/lib/atrium` and reads optional overrides from
 `/etc/atrium/atrium.env`.
 
-The Windows MSI installs per-user under `%LOCALAPPDATA%\Programs\Atrium` with
-Start Menu and Desktop shortcuts and does not require administrator elevation.
-Data created by the server stays next to the installed binary unless configured
-otherwise.
+The Windows MSI installs `atrium.exe` and `atrium-tray.exe` per-user under
+`%LOCALAPPDATA%\Programs\Atrium` with Start Menu and Desktop shortcuts to the
+tray application; it does not require administrator elevation. The tray stores
+its data in `%LOCALAPPDATA%\Atrium`.
+
+The macOS archive contains `Atrium.app` with a menu bar icon and the `atrium`
+CLI binary. The tray app requires macOS 12 Monterey or newer and stores its
+data in `~/Library/Application Support/Atrium`. The bundle is currently
+unsigned; users may need to allow it in Gatekeeper settings until
+signing/notarization is added.
 
 The container image runs as non-root user `65534`, uses `/data` as working
 directory and volume, and listens on port `8080`. Its database, uploads,
@@ -72,10 +82,13 @@ Binaries embed the release version, full commit SHA and commit timestamp;
    frontend build, Python 3 and nFPM 2.49.2 in `PATH`, builds all archives,
    `.deb`/`.rpm` packages and `.msi` installers into `dist/`, and verifies
    checksums. On Linux `amd64`, nFPM can be installed with
-   `.github/scripts/install_nfpm.sh v2.49.2 /path/to/tools`.
-   The release workflow additionally passes `--docker-context docker-context`
-   so the `container` job can build the multi-architecture image from the
-   Linux binaries produced by the same packaging run.
+   `.github/scripts/install_nfpm.sh v2.49.2 /path/to/tools`. The release
+   workflow additionally passes `--docker-context docker-context` so the
+   `container` job can build the multi-architecture image from the Linux
+   binaries produced by the same packaging run. Because the macOS tray binary
+   uses cgo/Cocoa, it must be prebuilt on macOS: the workflow builds it in the
+   `tray-macos` job and passes `--tray-prebuilt-dir tray-prebuilt`; local
+   `make release-build` can use `TRAY_PREBUILT_DIR=/path/to/tray-prebuilt`.
 5. Open a release preparation pull request targeting `dev`, merge it once CI
    and review are green.
 6. Create an annotated tag on the `dev` commit and push it:
@@ -97,9 +110,10 @@ Binaries embed the release version, full commit SHA and commit timestamp;
    git push origin main
    ```
 
-8. Watch the `Release` workflow finish. It has four jobs: `verify`
-   (tag/changelog/version validation and release notes extraction), `build`
-   (frontend build, cross-compilation, archives, Linux packages, Windows
+8. Watch the `Release` workflow finish. It has five jobs: `verify`
+   (tag/changelog/version validation and release notes extraction), `tray-macos`
+   (native macOS tray builds for Intel and Apple Silicon), `build` (frontend
+   build, cross-compilation, archives, tray binaries, Linux packages, Windows
    installers, checksums, Docker build context and Linux/`.deb` smoke tests),
    `container` (multi-architecture image build and push to GHCR) and `publish`
    (checksum re-verification, draft release upload and a second tag-to-commit
@@ -130,9 +144,9 @@ sudo systemctl enable --now atrium
 ```
 
 On Windows, run `atrium_X.Y.Z_windows_amd64_setup.msi` (or the matching
-`arm64` installer) for a per-user installation with shortcuts. The `.zip`
-archive remains available for manual or server deployments; run
-`atrium.exe version` or `atrium.exe serve`.
+`arm64` installer) for a per-user installation with shortcuts to the tray
+application. The `.zip` archive remains available for manual or server
+deployments; run `atrium.exe version`, `atrium.exe serve` or `atrium-tray.exe`.
 
 With Docker:
 
@@ -140,6 +154,10 @@ With Docker:
 docker run -d --name atrium -p 8080:8080 \
   -v atrium-data:/data ghcr.io/greenjava/atrium:X.Y.Z
 ```
+
+For desktop use, launch `atrium-tray` from the Linux application menu, the
+Windows shortcut or `Atrium.app` on macOS. Pass `--no-browser` or set
+`ATRIUM_TRAY_NO_BROWSER=1` to avoid opening the browser automatically.
 
 Prerelease tags create GitHub prereleases automatically and do not update the
 `latest` container tag. The GHCR package is linked to the repository; adjust

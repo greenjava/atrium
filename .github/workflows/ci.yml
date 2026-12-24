@@ -33,6 +33,36 @@ jobs:
       - name: Test release scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 
+  macos-tray:
+    name: macOS tray build
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Test and build tray
+        run: |
+          CGO_ENABLED=1 go test ./cmd/atrium-tray
+          CGO_ENABLED=1 go build -trimpath -o "$RUNNER_TEMP/atrium-tray" ./cmd/atrium-tray
+
   ts-quality:
     name: TypeScript quality and build
     runs-on: ubuntu-latest
@@ -202,6 +232,13 @@ jobs:
         run: |
           mkdir -p bin
           go build -trimpath -o bin/atrium ./cmd/atrium
+
+      - name: Build tray binaries
+        run: |
+          go build -trimpath -o bin/atrium-tray ./cmd/atrium-tray
+          ./bin/atrium-tray --version
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+            -ldflags="-H=windowsgui" -o bin/atrium-tray.exe ./cmd/atrium-tray
 
       - name: Smoke test binary
         run: |

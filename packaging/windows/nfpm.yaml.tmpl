@@ -12,6 +12,8 @@ description: "Atrium is a lightweight, self-hosted learning management system."
 contents:
   - src: @BINARY@
     dst: "/atrium.exe"
+  - src: @TRAY_BINARY@
+    dst: "/atrium-tray.exe"
   - src: @README@
     dst: "/README.md"
   - src: @CHANGELOG@
@@ -27,17 +29,18 @@ msi:
   minimal_ui: true
   file_versions:
     "/atrium.exe": ""
+    "/atrium-tray.exe": ""
   upgrade:
     downgrade_error_message: "A newer version of Atrium LMS is already installed."
   shortcuts:
     - name: "Atrium LMS"
-      target: "/atrium.exe"
+      target: "/atrium-tray.exe"
       directory: "ProgramMenuFolder"
-      description: "Start the Atrium LMS server"
+      description: "Open Atrium LMS from the system tray"
     - name: "Atrium LMS"
-      target: "/atrium.exe"
+      target: "/atrium-tray.exe"
       directory: "DesktopFolder"
-      description: "Start the Atrium LMS server"
+      description: "Open Atrium LMS from the system tray"
   registry:
     - root: "HKCU"
       key: 'Software\Atrium'

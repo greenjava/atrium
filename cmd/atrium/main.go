@@ -169,14 +169,7 @@ func serve(args []string) error {
 	}
 	defer func() { _ = application.Close() }()
 
-	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           application.Handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       20 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	server := app.NewHTTPServer(cfg.Addr, application.Handler)
 
 	errCh := make(chan error, 1)
 	go func() {

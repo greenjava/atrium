@@ -186,10 +186,16 @@ def write_checksums(out_dir: Path, version: str) -> Path:
     return checksum_file
 
 
-def render_template(template: Path, values: dict[str, str]) -> str:
+def render_template(
+    template: Path,
+    values: dict[str, str],
+    *,
+    quote_values: bool = True,
+) -> str:
     text = template.read_text(encoding="utf-8")
     for key, value in values.items():
-        text = text.replace(f"@{key}@", json.dumps(value))
+        replacement = json.dumps(value) if quote_values else value
+        text = text.replace(f"@{key}@", replacement)
     leftover = sorted(set(PLACEHOLDER_RE.findall(text)))
     if leftover:
         raise ReleaseError(
@@ -223,6 +229,9 @@ def build_linux_packages(
             "ARCH": goarch,
             "VERSION": version,
             "BINARY": str(stage / "atrium"),
+            "TRAY_BINARY": str(stage / "atrium-tray"),
+            "DESKTOP_FILE": str(repo_root / "packaging/linux/atrium.desktop"),
+            "ICON_FILE": str(repo_root / "web/public/icons/icon-512.png"),
             "README": str(repo_root / "README.md"),
             "CHANGELOG": str(repo_root / "CHANGELOG.md"),
             "LICENSE": str(repo_root / "LICENSE"),
@@ -266,6 +275,7 @@ def build_windows_installer(
             "ARCH": goarch,
             "VERSION": version,
             "BINARY": str(stage / "atrium.exe"),
+            "TRAY_BINARY": str(stage / "atrium-tray.exe"),
             "README": str(repo_root / "README.md"),
             "CHANGELOG": str(repo_root / "CHANGELOG.md"),
             "LICENSE": str(repo_root / "LICENSE"),
@@ -311,6 +321,20 @@ def prepare_docker_context(context: Path, repo_root: Path) -> Path:
     return resolved
 
 
+def version_link_flags(
+    version: str, commit: str, build_date: str, extra: tuple[str, ...] = ()
+) -> str:
+    flags = [
+        "-s",
+        "-w",
+        *extra,
+        f"-X github.com/jwaechter/atrium/internal/platform/version.Version={version}",
+        f"-X github.com/jwaechter/atrium/internal/platform/version.Commit={commit}",
+        f"-X github.com/jwaechter/atrium/internal/platform/version.BuildDate={build_date}",
+    ]
+    return " ".join(flags)
+
+
 def build_target(
     version: str,
     commit: str,
@@ -323,14 +347,6 @@ def build_target(
     binary = "atrium.exe" if goos == "windows" else "atrium"
     env = os.environ.copy()
     env.update({"CGO_ENABLED": "0", "GOOS": goos, "GOARCH": goarch})
-    ldflags = " ".join(
-        (
-            "-s -w",
-            f"-X github.com/jwaechter/atrium/internal/platform/version.Version={version}",
-            f"-X github.com/jwaechter/atrium/internal/platform/version.Commit={commit}",
-            f"-X github.com/jwaechter/atrium/internal/platform/version.BuildDate={build_date}",
-        )
-    )
     subprocess.run(
         [
             "go",
@@ -338,7 +354,7 @@ def build_target(
             "-trimpath",
             "-buildvcs=true",
             "-ldflags",
-            ldflags,
+            version_link_flags(version, commit, build_date),
             "-o",
             str(stage / binary),
             "./cmd/atrium",
@@ -353,6 +369,81 @@ def build_target(
         destination.chmod(0o644)
 
 
+def build_macos_app_bundle(
+    version: str, tray_binary: Path, stage: Path, repo_root: Path
+) -> None:
+    app = stage / "Atrium.app"
+    contents = app / "Contents"
+    macos_dir = contents / "MacOS"
+    resources = contents / "Resources"
+    macos_dir.mkdir(parents=True)
+    resources.mkdir(parents=True)
+
+    destination = macos_dir / "atrium-tray"
+    shutil.copy2(tray_binary, destination)
+    destination.chmod(0o755)
+
+    build_version = version.split("-", 1)[0].split("+", 1)[0]
+    plist = render_template(
+        repo_root / "packaging/macos/Info.plist.tmpl",
+        {"BUILD_VERSION": build_version},
+        quote_values=False,
+    )
+    (contents / "Info.plist").write_text(plist, encoding="utf-8")
+    (contents / "Info.plist").chmod(0o644)
+    shutil.copy2(
+        repo_root / "packaging/macos/AppIcon.icns",
+        resources / "AppIcon.icns",
+    )
+    (resources / "AppIcon.icns").chmod(0o644)
+
+
+def build_tray(
+    version: str,
+    commit: str,
+    build_date: str,
+    goos: str,
+    goarch: str,
+    stage: Path,
+    repo_root: Path,
+    prebuilt_tray_dir: Path | None,
+) -> None:
+    if goos == "darwin":
+        if prebuilt_tray_dir is None:
+            raise ReleaseError(
+                "macOS tray binaries must be prebuilt on macOS; pass "
+                "--tray-prebuilt-dir DIR with darwin_<arch>/atrium-tray files"
+            )
+        source = prebuilt_tray_dir / f"{goos}_{goarch}" / "atrium-tray"
+        if not source.is_file():
+            raise ReleaseError(f"missing prebuilt macOS tray binary: {source}")
+        build_macos_app_bundle(version, source, stage, repo_root)
+        return
+
+    binary = "atrium-tray.exe" if goos == "windows" else "atrium-tray"
+    env = os.environ.copy()
+    env.update({"CGO_ENABLED": "0", "GOOS": goos, "GOARCH": goarch})
+    extra = ("-H=windowsgui",) if goos == "windows" else ()
+    destination = stage / binary
+    subprocess.run(
+        [
+            "go",
+            "build",
+            "-trimpath",
+            "-buildvcs=true",
+            "-ldflags",
+            version_link_flags(version, commit, build_date, extra),
+            "-o",
+            str(destination),
+            "./cmd/atrium-tray",
+        ],
+        cwd=repo_root,
+        env=env,
+        check=True,
+    )
+    destination.chmod(0o755)
+
+
 def package_release(
     version: str,
     commit: str,
@@ -360,6 +451,7 @@ def package_release(
     out_dir: Path,
     repo_root: Path,
     docker_context: Path | None = None,
+    tray_prebuilt_dir: Path | None = None,
 ) -> Path:
     repo_root = repo_root.resolve()
     for required in (
@@ -375,6 +467,13 @@ def package_release(
     docker_output = None
     if docker_context is not None:
         docker_output = prepare_docker_context(docker_context, repo_root)
+    prebuilt_tray = None
+    if tray_prebuilt_dir is not None:
+        prebuilt_tray = (
+            tray_prebuilt_dir
+            if tray_prebuilt_dir.is_absolute()
+            else repo_root / tray_prebuilt_dir
+        )
 
     tmp_root = Path(tempfile.mkdtemp(prefix="atrium-release-"))
     try:
@@ -385,6 +484,16 @@ def package_release(
             print(f"Building {goos}/{goarch} -> {name}", flush=True)
             build_target(
                 version, commit, build_date, goos, goarch, stage, repo_root
+            )
+            build_tray(
+                version,
+                commit,
+                build_date,
+                goos,
+                goarch,
+                stage,
+                repo_root,
+                prebuilt_tray,
             )
             if goos == "linux":
                 create_tar_gz(stage, output / f"{name}.tar.gz", name)
@@ -463,6 +572,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="also stage linux binaries for a Docker build in this directory",
     )
+    parser.add_argument(
+        "--tray-prebuilt-dir",
+        type=Path,
+        help="directory with prebuilt darwin_<arch>/atrium-tray binaries",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -476,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.out_dir),
             repo_root,
             docker_context=args.docker_context,
+            tray_prebuilt_dir=args.tray_prebuilt_dir,
         )
     except (ReleaseError, OSError, subprocess.CalledProcessError) as exc:
         print(f"release packaging error: {exc}", file=sys.stderr)

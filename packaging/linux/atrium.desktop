@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Atrium LMS
+Comment=Run the Atrium LMS server from the system tray
+Exec=atrium-tray
+Icon=atrium
+Terminal=false
+Categories=Education;Network;
+StartupNotify=false

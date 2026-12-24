@@ -99,9 +99,10 @@ class PackageReleaseTest(unittest.TestCase):
         ):
             stage = self.root / f"stage-{goos}-{goarch}"
             stage.mkdir()
-            executable = stage / binary
-            executable.write_bytes(b"package-test-binary")
-            executable.chmod(0o755)
+            for name in (binary, "atrium-tray.exe" if goos == "windows" else "atrium-tray"):
+                executable = stage / name
+                executable.write_bytes(b"package-test-binary")
+                executable.chmod(0o755)
             if goos == "linux":
                 package_release.build_linux_packages(
                     "0.1.0", goarch, stage, output, repo_root
@@ -152,6 +153,57 @@ class PackageReleaseTest(unittest.TestCase):
         with zipfile.ZipFile(zip_one) as archive:
             self.assertEqual(sorted(archive.namelist()), ["atrium_top/README.md", "atrium_top/atrium"])
             self.assertEqual(archive.read("atrium_top/atrium"), b"binary-data")
+
+    def test_macos_tray_requires_prebuilt_binary_and_builds_app_bundle(self) -> None:
+        repo_root = SCRIPTS_DIR.parents[1]
+        stage = self.root / "mac-stage"
+        stage.mkdir()
+        with self.assertRaisesRegex(ReleaseError, "prebuilt"):
+            package_release.build_tray(
+                "0.1.0",
+                "commit",
+                "2026-12-24T00:00:00Z",
+                "darwin",
+                "amd64",
+                stage,
+                repo_root,
+                None,
+            )
+
+        prebuilt_root = self.root / "prebuilt"
+        source = prebuilt_root / "darwin_amd64" / "atrium-tray"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"mac-tray-binary")
+        package_release.build_tray(
+            "0.2.0-rc.1",
+            "commit",
+            "2026-12-24T00:00:00Z",
+            "darwin",
+            "amd64",
+            stage,
+            repo_root,
+            prebuilt_root,
+        )
+        contents = stage / "Atrium.app" / "Contents"
+        bundled = contents / "MacOS" / "atrium-tray"
+        self.assertEqual(bundled.read_bytes(), b"mac-tray-binary")
+        self.assertTrue(bundled.stat().st_mode & 0o111)
+        plist = (contents / "Info.plist").read_text(encoding="utf-8")
+        self.assertIn(
+            "<key>CFBundleShortVersionString</key>\n  <string>0.2.0</string>",
+            plist,
+        )
+        self.assertIn(
+            "<key>CFBundleVersion</key>\n  <string>0.2.0</string>",
+            plist,
+        )
+        self.assertNotIn("0.2.0-rc.1", plist)
+        self.assertNotIn("@BUILD_VERSION@", plist)
+        self.assertIn(
+            "<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>",
+            plist,
+        )
+        self.assertTrue((contents / "Resources" / "AppIcon.icns").is_file())
 
     def test_package_release_requires_license(self) -> None:
         (self.repo / "web" / "dist").mkdir(parents=True)

@@ -1,0 +1,50 @@
+# CodeRabbit configuration for pull requests and local CLI reviews.
+# The push-to-dev CLI workflow reads this file too.
+language: fr
+
+tone_instructions: |
+  Focus on correctness, security, tenant/course isolation, SQL portability
+  between SQLite and PostgreSQL, error handling and missing tests. Avoid
+  nitpicks already enforced by gofmt, golangci-lint, Biome and TypeScript.
+  Keep feedback concise and actionable.
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches:
+      - '^dev$'
+  path_filters:
+    - '!web/dist/**'
+    - '!web/node_modules/**'
+    - '!**/*.wasm'
+    - '!**/*.png'
+  path_instructions:
+    - path: 'internal/modules/**/*.go'
+      instructions: |
+        Feature modules must never import another feature module or internal/app.
+        Cross-module contracts belong in internal/platform. Check organization
+        scoping, course/group access checks, audit events for mutations, and
+        parameterized SQL with db.Rebind for PostgreSQL/SQLite portability.
+        New persisted state needs a migration and tests.
+    - path: 'internal/platform/**/*.go'
+      instructions: |
+        Platform packages must stay independent from feature modules and app.
+        Check boundary validation, SSRF/path traversal protections, context
+        cancellation, limits and failure recovery.
+    - path: 'web/src/**/*.{ts,tsx}'
+      instructions: |
+        Check strict TypeScript usage, React hook dependencies, accessibility,
+        error handling and translation key parity between en.json and fr.json.
+        Never expose secrets or render untrusted HTML.
+    - path: '.github/workflows/**/*.yml'
+      instructions: |
+        Check least-privilege permissions, secret handling, safe shell quoting,
+        untrusted input handling and workflow injection risks.
+
+chat:
+  auto_reply: true

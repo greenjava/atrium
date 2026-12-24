@@ -552,6 +552,12 @@ validation tests, HTTP contract tests, translations for user-facing strings,
 and an audit event for state-changing actions. Tests only reduce regression
 risk; they do not replace code review for security and business logic.
 
+CodeRabbit is configured in `.coderabbit.yaml` for pull requests targeting
+`dev`. Direct pushes to `dev` are reviewed by the CLI push workflow, and manual
+per-path audits cover existing pre-CodeRabbit code; see
+[`docs/CODERABBIT.md`](docs/CODERABBIT.md) for setup, the legacy audit tracker
+and the recommended PR-only branch protection.
+
 ## Known limitations (v0.1)
 
 - Single organization per instance (`org_default`); the schema already carries

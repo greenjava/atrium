@@ -1,0 +1,97 @@
+name: CodeRabbit legacy audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: 'Path to audit relative to repository root (use . for everything)'
+        required: true
+        default: 'internal'
+        type: string
+      gate:
+        description: 'Fail on findings at or above this severity'
+        required: true
+        default: 'major'
+        type: choice
+        options:
+          - critical
+          - major
+          - minor
+          - trivial
+          - info
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coderabbit-legacy-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit existing code with CodeRabbit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check CodeRabbit secret
+        id: guard
+        env:
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+        run: |
+          if [ -n "$CODERABBIT_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CODERABBIT_API_KEY is not configured; skipping legacy audit"
+          fi
+
+      - name: Install CodeRabbit CLI
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          CODERABBIT_VERSION: '0.9.9'
+        run: |
+          curl -fsSL https://cli.coderabbit.ai/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/coderabbit" --version
+
+      - name: Build synthetic review snapshot
+        id: snapshot
+        if: steps.guard.outputs.enabled == 'true'
+        run: |
+          git config user.email "ci@atrium.local"
+          git config user.name "Atrium CI"
+          git checkout -b "coderabbit-legacy-${{ github.run_id }}"
+          git rm -r -q .
+          git commit -q -m "chore: empty legacy review baseline"
+          base="$(git rev-parse HEAD)"
+          git checkout "${{ github.sha }}" -- .
+          git add -A
+          git commit -q -m "chore: legacy review snapshot"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git diff --stat "$base" HEAD -- . | tail -n 5
+
+      - name: Audit existing code
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          AUDIT_PATH: ${{ inputs.path }}
+          AUDIT_GATE: ${{ inputs.gate }}
+          BASE_COMMIT: ${{ steps.snapshot.outputs.base }}
+        run: |
+          args=(review --committed --base-commit "$BASE_COMMIT" --gate "$AUDIT_GATE" --api-key "$CODERABBIT_API_KEY")
+          if [ -n "$AUDIT_PATH" ] && [ "$AUDIT_PATH" != "." ]; then
+            args+=(--dir "$AUDIT_PATH")
+          fi
+          coderabbit "${args[@]}" | tee coderabbit-legacy-review.txt
+
+      - name: Upload CodeRabbit audit output
+        if: always() && steps.guard.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coderabbit-legacy-review
+          path: coderabbit-legacy-review.txt
+          retention-days: 14
+          if-no-files-found: ignore

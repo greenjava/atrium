@@ -1,0 +1,73 @@
+name: CodeRabbit (push dev)
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coderabbit-push-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Review push to dev
+    # PR merges are already reviewed by the CodeRabbit GitHub App.
+    # Squash/rebase merges and direct pushes are still reviewed.
+    if: >-
+      github.event.head_commit != null &&
+      !startsWith(github.event.head_commit.message, 'Merge pull request')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check CodeRabbit secret
+        id: guard
+        env:
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+        run: |
+          if [ -n "$CODERABBIT_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CODERABBIT_API_KEY is not configured; skipping push review"
+          fi
+
+      - name: Install CodeRabbit CLI
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          CODERABBIT_VERSION: '0.9.9'
+        run: |
+          curl -fsSL https://cli.coderabbit.ai/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/coderabbit" --version
+
+      - name: Review pushed range
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          base="$EVENT_BEFORE"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD^ 2>/dev/null || true)"
+          fi
+          if [ -z "$base" ]; then
+            echo "No previous commit to compare against; skipping review"
+            exit 0
+          fi
+          coderabbit review --committed --base-commit "$base" \
+            --gate major --api-key "$CODERABBIT_API_KEY" | tee coderabbit-review.txt
+
+      - name: Upload CodeRabbit review output
+        if: always() && steps.guard.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coderabbit-push-review
+          path: coderabbit-review.txt
+          retention-days: 14
+          if-no-files-found: ignore

@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -48,11 +49,19 @@ func (s *Service) AdminWidgets(ctx context.Context, p auth.Principal, locale str
 	return s.widgetsFor(ctx, p, "admin", locale, "/api/v1/widgets/admin", nil), nil
 }
 
-// ActionRequiresOwner reports whether an action backs an owner-only admin
-// widget and therefore must not be invoked directly by other roles.
-func (s *Service) ActionRequiresOwner(pluginID, action string) bool {
-	info, ok := s.runtime.Get(pluginID)
-	if !ok || info.Status != plugin.StatusLoaded {
+// InvokeAction invokes a plugin action while enforcing admin-widget action
+// ownership under the same runtime lock used for the invocation.
+func (s *Service) InvokeAction(ctx context.Context, p auth.Principal, pluginID, action string, req plugin.ActionRequest) (json.RawMessage, error) {
+	return s.runtime.InvokeActionAuthorized(ctx, pluginID, action, req, func(info plugin.Info) error {
+		if actionRequiresOwner(info, action) && !authz.Can(p.Role, authz.CapOrgManage) {
+			return ErrForbidden
+		}
+		return nil
+	})
+}
+
+func actionRequiresOwner(info plugin.Info, action string) bool {
+	if info.Status != plugin.StatusLoaded {
 		return false
 	}
 	for _, widget := range info.Widgets {

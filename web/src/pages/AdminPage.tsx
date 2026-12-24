@@ -131,7 +131,7 @@ export function AdminPage() {
     setError(null);
     try {
       await api.reloadPlugins();
-      await load();
+      await Promise.all([load(), loadAdminWidgets()]);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
     } finally {

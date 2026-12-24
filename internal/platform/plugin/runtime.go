@@ -420,6 +420,13 @@ func (r *Runtime) Close(ctx context.Context) error {
 
 // InvokeAction executes a declared plugin action and returns its JSON output.
 func (r *Runtime) InvokeAction(ctx context.Context, pluginID, action string, req ActionRequest) (json.RawMessage, error) {
+	return r.InvokeActionAuthorized(ctx, pluginID, action, req, nil)
+}
+
+// InvokeActionAuthorized executes a declared plugin action while holding the
+// runtime read lock across authorization and invocation, so a concurrent reload
+// cannot swap the plugin manifest between the two steps.
+func (r *Runtime) InvokeActionAuthorized(ctx context.Context, pluginID, action string, req ActionRequest, authorize func(Info) error) (json.RawMessage, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	e, ok := r.loaded[pluginID]
@@ -428,6 +435,11 @@ func (r *Runtime) InvokeAction(ctx context.Context, pluginID, action string, req
 	}
 	if !hasAction(e.info.Manifest, action) {
 		return nil, ErrActionNotFound
+	}
+	if authorize != nil {
+		if err := authorize(e.info); err != nil {
+			return nil, err
+		}
 	}
 	query := req.Query
 	if query == nil {

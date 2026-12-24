@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
-	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/httpapi"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
@@ -161,10 +160,6 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 	}
 	pluginID := r.PathValue("id")
 	actionName := r.PathValue("action")
-	if h.svc.ActionRequiresOwner(pluginID, actionName) && !authz.Can(principal.Role, authz.CapOrgManage) {
-		httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
-		return
-	}
 
 	var body json.RawMessage
 	if r.Method == http.MethodPost {
@@ -194,7 +189,7 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	output, err := h.svc.runtime.InvokeAction(r.Context(), pluginID, actionName, plugin.ActionRequest{
+	output, err := h.svc.InvokeAction(r.Context(), principal, pluginID, actionName, plugin.ActionRequest{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  query,
@@ -214,6 +209,8 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 			httpapi.NotFound(w, "plugin.not_found", "Plugin not found")
 		case errors.Is(err, plugin.ErrActionNotFound):
 			httpapi.NotFound(w, "plugin.action_not_found", "Plugin action not found")
+		case errors.Is(err, ErrForbidden):
+			httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
 		case errors.Is(err, plugin.ErrInvalidOutput):
 			httpapi.WriteError(w, http.StatusBadGateway, "plugin.invalid_output", "Plugin returned invalid JSON", nil)
 		default:

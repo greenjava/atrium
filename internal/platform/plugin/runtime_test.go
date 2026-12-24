@@ -239,6 +239,47 @@ func TestSettingsConfigAndReload(t *testing.T) {
 	}
 }
 
+func TestAuthorizedInvocationHoldsRuntimeLockDuringReload(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plugins")
+	copyExamplePlugin(t, "study-tips", filepath.Join(dir, "study-tips"))
+	rt, err := Load(context.Background(), Options{Dir: dir, DataDir: t.TempDir(), Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defer rt.Close(context.Background())
+	ctx := context.Background()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	invokeDone := make(chan error, 1)
+	go func() {
+		_, err := rt.InvokeActionAuthorized(ctx, "study-tips", "tip", ActionRequest{}, func(info Info) error {
+			if info.ID != "study-tips" {
+				t.Errorf("unexpected authorized plugin: %+v", info)
+			}
+			close(entered)
+			<-release
+			return nil
+		})
+		invokeDone <- err
+	}()
+	<-entered
+	reloadDone := make(chan error, 1)
+	go func() { reloadDone <- rt.Reload(ctx) }()
+	select {
+	case err := <-reloadDone:
+		t.Fatalf("Reload completed while authorized invocation was in progress: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	close(release)
+	if err := <-invokeDone; err != nil {
+		t.Fatalf("authorized invocation: %v", err)
+	}
+	if err := <-reloadDone; err != nil {
+		t.Fatalf("Reload after invocation: %v", err)
+	}
+}
+
 func TestInvalidPluginsAreReported(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugins")
 	copyExamplePlugin(t, "study-tips", filepath.Join(dir, "aa-study-tips"))

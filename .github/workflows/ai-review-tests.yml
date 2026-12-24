@@ -1,0 +1,20 @@
+name: AI review tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: greenjava/ai-review-kit/.github/workflows/tests.yml@178cd7ca408e3ee23e9d16b561544a9ee18e463d
+    with:
+      go_version: '1.26.12'
+      node_version: '24'
+      setup_command: |
+        make examples-build
+        (cd web && npm ci && npm run build)
+      test_command: go test ./...

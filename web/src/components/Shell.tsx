@@ -3,6 +3,11 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, type MeResponse } from '../api';
 import { type Lang, useI18n } from '../i18n';
 
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 interface ShellProps {
   me: MeResponse;
   onLogout: () => void;
@@ -12,8 +17,23 @@ export function Shell({ me, onLogout }: ShellProps) {
   const { t, lang, setLang } = useI18n();
   const [unread, setUnread] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  useEffect(() => {
+    const handlePrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const handleInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', handlePrompt);
+    window.addEventListener('appinstalled', handleInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handlePrompt);
+      window.removeEventListener('appinstalled', handleInstalled);
+    };
+  }, []);
 
   useEffect(() => {
     if (location.pathname === '/search') {
@@ -27,6 +47,17 @@ export function Shell({ me, onLogout }: ShellProps) {
     if (trimmed) {
       navigate(`/search?q=${encodeURIComponent(trimmed)}`);
     }
+  };
+
+  const installApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    try {
+      await installPrompt.userChoice;
+    } catch {
+      // The install prompt may be dismissed by the browser.
+    }
+    setInstallPrompt(null);
   };
 
   useEffect(() => {
@@ -73,6 +104,9 @@ export function Shell({ me, onLogout }: ShellProps) {
             <NavLink to="/account" className="nav-link">
               {t('nav.account')}
             </NavLink>
+            <NavLink to="/search" className="nav-link nav-search-link">
+              {t('search.title')}
+            </NavLink>
           </nav>
           <div className="topbar-actions">
             <form className="topbar-search" onSubmit={submitSearch}>
@@ -85,6 +119,15 @@ export function Shell({ me, onLogout }: ShellProps) {
                 maxLength={100}
               />
             </form>
+            {installPrompt && (
+              <button
+                type="button"
+                className="btn btn-small btn-ghost"
+                onClick={() => void installApp()}
+              >
+                {t('pwa.install')}
+              </button>
+            )}
             <label className="lang-select">
               <span className="sr-only">{t('nav.language')}</span>
               <select

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { api, type MeResponse, setCSRFToken, setUnauthorizedHandler } from './api';
+import { OfflineBanner } from './components/OfflineBanner';
 import { Shell } from './components/Shell';
 import { useI18n } from './i18n';
 import { AccountPage } from './pages/AccountPage';
@@ -61,45 +62,54 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="center-screen">
-        <p className="muted">{t('common.loading')}</p>
-      </div>
+      <>
+        <OfflineBanner />
+        <div className="center-screen">
+          <p className="muted">{t('common.loading')}</p>
+        </div>
+      </>
     );
   }
 
   if (!me) {
     return (
-      <Routes>
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="*" element={<AuthPage onAuthenticated={refresh} />} />
-      </Routes>
+      <>
+        <OfflineBanner />
+        <Routes>
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="*" element={<AuthPage onAuthenticated={refresh} />} />
+        </Routes>
+      </>
     );
   }
 
   return (
-    <Routes>
-      <Route element={<Shell me={me} onLogout={logout} />}>
-        <Route index element={<DashboardPage role={me.role} />} />
-        <Route path="courses/:id" element={<CoursePage />} />
-        <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
-        <Route path="courses/:id/gradebook" element={<GradebookPage />} />
-        <Route path="courses/:id/groups" element={<GroupsPage />} />
-        <Route path="courses/:id/forums" element={<ForumsPage />} />
-        <Route path="courses/:id/calendar" element={<CalendarPage />} />
-        <Route path="courses/:id/files" element={<FilesPage />} />
-        <Route path="courses/:id/completion" element={<CompletionPage />} />
-        <Route path="courses/:id/reports" element={<ReportsPage />} />
-        <Route path="courses/:id/scorm" element={<ScormPage />} />
-        <Route path="courses/:id/lti" element={<LtiPage />} />
-        <Route path="search" element={<SearchPage />} />
-        <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="account" element={<AccountPage />} />
-        <Route
-          path="admin"
-          element={me.role === 'owner' ? <AdminPage /> : <Navigate to="/" replace />}
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <>
+      <OfflineBanner />
+      <Routes>
+        <Route element={<Shell me={me} onLogout={logout} />}>
+          <Route index element={<DashboardPage role={me.role} />} />
+          <Route path="courses/:id" element={<CoursePage />} />
+          <Route path="courses/:id/quizzes" element={<QuizzesPage />} />
+          <Route path="courses/:id/gradebook" element={<GradebookPage />} />
+          <Route path="courses/:id/groups" element={<GroupsPage />} />
+          <Route path="courses/:id/forums" element={<ForumsPage />} />
+          <Route path="courses/:id/calendar" element={<CalendarPage />} />
+          <Route path="courses/:id/files" element={<FilesPage />} />
+          <Route path="courses/:id/completion" element={<CompletionPage />} />
+          <Route path="courses/:id/reports" element={<ReportsPage />} />
+          <Route path="courses/:id/scorm" element={<ScormPage />} />
+          <Route path="courses/:id/lti" element={<LtiPage />} />
+          <Route path="search" element={<SearchPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
+          <Route path="account" element={<AccountPage />} />
+          <Route
+            path="admin"
+            element={me.role === 'owner' ? <AdminPage /> : <Navigate to="/" replace />}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </>
   );
 }

@@ -31,7 +31,7 @@ The first milestone implements the core platform:
   safe CLI restore with automatic pre-restore snapshot;
 - persistent background jobs with schedules, retries, recovery and automatic backups;
 - a REST API (`/api/v1`) documented in [`api/openapi.yaml`](api/openapi.yaml);
-- a React + TypeScript single-page application embedded in the binary;
+- a React + TypeScript single-page application embedded in the binary, installable as a responsive mobile PWA with an offline app shell;
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
 - sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
@@ -221,6 +221,26 @@ The SQLite database lives in the configured `ATRIUM_DB_DSN` file; use the
 backup commands rather than copying only the database file because uploads
 live in the file store (`ATRIUM_FILES_DIR` or S3). Put a reverse proxy (Caddy,
 Traefik, nginx) in front for TLS and set `ATRIUM_COOKIE_SECURE=true`.
+
+## Mobile PWA
+
+Atrium ships a web app manifest (`/manifest.webmanifest`), 192/512px and
+maskable PNG icons, theme colors and a service worker (`/sw.js`) registered
+in production builds. Browsers that support installation show an **Install
+app** button in the top bar; on iOS use **Share → Add to Home Screen**.
+Standalone windows respect safe-area insets, the top bar becomes a compact
+two-row layout with horizontally scrollable navigation and a mobile search
+link, and touch targets are enlarged on small screens.
+
+The service worker caches only the public app shell and static files:
+navigation requests are network-first with a cached `/` fallback, `/assets/*`
+and `/icons/*` are cache-first, and `/manifest.webmanifest` is network-first.
+Authenticated API traffic (`/api/*`), `/healthz` and `/scim/*` is never
+cached, and no offline data or mutation queue is provided. An offline banner
+is shown when the browser loses connectivity. `sw.js` is served with
+`Cache-Control: no-cache` and `Service-Worker-Allowed: /`, while hashed
+assets and icons use long-lived caching; bump `CACHE_NAME` in `sw.js` when
+changing precache behavior.
 
 ## Plugins (WebAssembly)
 
@@ -527,6 +547,11 @@ risk; they do not replace code review for security and business logic.
   no plugin action invocation UI is provided.
 - Any authenticated user can list plugins and invoke declared actions; finer
   per-plugin permissions are not implemented yet.
+- The PWA provides installability, responsive navigation and a cached app
+  shell only; it does not cache API data, queue offline mutations, deliver
+  Web Push notifications (notifications remain in-app and email) or run a
+  background sync worker. Service worker updates activate on the next page
+  load without an in-app update prompt.
 - Search uses portable case-insensitive substring matching (`LOWER(...) LIKE`)
   across titles, summaries/descriptions and a few text fields, with simple
   exact/prefix/contains ranking, a 2–100 character query range and a maximum
@@ -593,4 +618,4 @@ risk; they do not replace code review for security and business logic.
 
 Near term: additional widget slots, out-of-process plugins or full-text search indexing.
 
-Later: multi-tenant support, mobile PWA.
+Later: multi-tenant support, Web Push notifications and background sync.

@@ -40,14 +40,29 @@ func Handler() http.Handler {
 			}
 			servedAs = "index.html"
 		}
-		if servedAs == "index.html" {
+		switch {
+		case servedAs == "index.html" || servedAs == "sw.js":
 			w.Header().Set("Cache-Control", "no-cache")
-		} else if strings.HasPrefix(servedAs, "assets/") {
+		case strings.HasPrefix(servedAs, "assets/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case servedAs == "manifest.webmanifest":
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+		case strings.HasPrefix(servedAs, "icons/"):
+			w.Header().Set("Cache-Control", "public, max-age=604800")
 		}
-		contentType := mime.TypeByExtension(path.Ext(servedAs))
-		if contentType == "" && servedAs == "index.html" {
+		if servedAs == "sw.js" {
+			w.Header().Set("Service-Worker-Allowed", "/")
+		}
+		contentType := ""
+		switch servedAs {
+		case "index.html":
 			contentType = "text/html; charset=utf-8"
+		case "sw.js":
+			contentType = "text/javascript; charset=utf-8"
+		case "manifest.webmanifest":
+			contentType = "application/manifest+json; charset=utf-8"
+		default:
+			contentType = mime.TypeByExtension(path.Ext(servedAs))
 		}
 		if contentType != "" {
 			w.Header().Set("Content-Type", contentType)

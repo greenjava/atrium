@@ -602,5 +602,9 @@
       "scorm": "SCORM package",
       "event": "Event"
     }
+  },
+  "pwa": {
+    "offline": "You are offline. Showing the cached interface only.",
+    "install": "Install app"
   }
 }

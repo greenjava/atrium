@@ -602,5 +602,9 @@
       "scorm": "Paquet SCORM",
       "event": "Événement"
     }
+  },
+  "pwa": {
+    "offline": "Vous êtes hors ligne. Seule l’interface en cache est affichée.",
+    "install": "Installer l’application"
   }
 }

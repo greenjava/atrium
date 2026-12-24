@@ -573,7 +573,7 @@ and an audit event for state-changing actions. Tests only reduce regression
 risk; they do not replace code review for security and business logic.
 
 CodeRabbit is configured in `.coderabbit.yaml` for pull requests targeting
-`dev` (incremental French reviews, path filters and project path
+`dev` (incremental English reviews, path filters and project path
 instructions). Use feature branches and pull requests for changes to `dev`.
 
 ## Known limitations (v0.1)

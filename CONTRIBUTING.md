@@ -37,7 +37,7 @@
 
 ## CodeRabbit review guidance
 
-`.coderabbit.yaml` sets French review language, a balanced review profile,
+`.coderabbit.yaml` sets English review language (`en-US`), a balanced review profile,
 ignored generated/binary paths and path-specific instructions for Go modules,
 platform packages, React/TypeScript, locales, OpenAPI and GitHub workflows.
 

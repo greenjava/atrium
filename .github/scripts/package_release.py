@@ -317,7 +317,9 @@ def prepare_docker_context(context: Path, repo_root: Path) -> Path:
         elif target.exists() or target.is_symlink():
             target.unlink()
     (resolved / "data").mkdir(parents=True)
-    (resolved / "data" / ".keep").write_text("", encoding="utf-8")
+    (resolved / "data" / "README.txt").write_text(
+        "Atrium container data volume.\n", encoding="utf-8"
+    )
     return resolved
 
 

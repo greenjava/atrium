@@ -72,7 +72,6 @@ export function AdminPage() {
         ltiData,
         webhookData,
         deliveryData,
-        widgetData,
       ] = await Promise.all([
         api.listMembers(),
         api.listInvitations(),
@@ -85,7 +84,6 @@ export function AdminPage() {
         api.listLtiTools(),
         api.listWebhooks(),
         api.listWebhookDeliveries(),
-        api.getAdminWidgets().catch(() => ({ widgets: [] as PluginWidget[] })),
       ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
@@ -105,7 +103,6 @@ export function AdminPage() {
       setLtiTools(ltiData.tools);
       setWebhooks(webhookData.webhooks);
       setDeliveries(deliveryData.deliveries);
-      setAdminWidgets(widgetData.widgets);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -115,6 +112,19 @@ export function AdminPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadAdminWidgets = useCallback(async () => {
+    try {
+      const data = await api.getAdminWidgets(lang);
+      setAdminWidgets(data.widgets);
+    } catch {
+      setAdminWidgets([]);
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    void loadAdminWidgets();
+  }, [loadAdminWidgets]);
 
   const reloadPlugins = async () => {
     setBusy(true);

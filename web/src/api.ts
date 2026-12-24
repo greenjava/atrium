@@ -807,12 +807,16 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  headers?: Record<string, string>;
   skipUnauthorized?: boolean;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(options.headers ?? {}),
+  };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -1331,7 +1335,11 @@ export const api = {
   search: (query: string, limit = 20) =>
     request<SearchResponse>(`/search?q=${encodeURIComponent(query)}&limit=${limit}`),
   getDashboardWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/dashboard'),
-  getAdminWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/admin'),
+  getAdminWidgets: (lang?: string) =>
+    request<{ widgets: PluginWidget[] }>(
+      '/widgets/admin',
+      lang ? { headers: { 'Accept-Language': lang } } : {},
+    ),
   getCourseWidgets: (courseId: string) =>
     request<{ widgets: PluginWidget[] }>(`/courses/${courseId}/widgets`),
   reloadPlugins: () =>

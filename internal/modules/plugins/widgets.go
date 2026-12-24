@@ -48,6 +48,21 @@ func (s *Service) AdminWidgets(ctx context.Context, p auth.Principal, locale str
 	return s.widgetsFor(ctx, p, "admin", locale, "/api/v1/widgets/admin", nil), nil
 }
 
+// ActionRequiresOwner reports whether an action backs an owner-only admin
+// widget and therefore must not be invoked directly by other roles.
+func (s *Service) ActionRequiresOwner(pluginID, action string) bool {
+	info, ok := s.runtime.Get(pluginID)
+	if !ok || info.Status != plugin.StatusLoaded {
+		return false
+	}
+	for _, widget := range info.Widgets {
+		if widget.Slot == "admin" && widget.Action == action {
+			return true
+		}
+	}
+	return false
+}
+
 // CourseWidgets returns validated widgets for a course the principal can access.
 func (s *Service) CourseWidgets(ctx context.Context, p auth.Principal, courseID, locale string) ([]WidgetView, error) {
 	if s.courses == nil {

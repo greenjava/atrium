@@ -920,6 +920,13 @@ func TestPluginWidgetsFlow(t *testing.T) {
 	}
 	expectStatus(t, bob.get("/api/v1/widgets/admin"), http.StatusForbidden)
 	expectStatus(t, anon.get("/api/v1/widgets/admin"), http.StatusUnauthorized)
+	expectStatus(t, bob.get("/api/v1/plugins/widget-demo/actions/admin"), http.StatusForbidden)
+	adminAction := alice.get("/api/v1/plugins/widget-demo/actions/admin")
+	expectStatus(t, adminAction, http.StatusOK)
+	if adminAction.data["title"] != "Admin overview" {
+		t.Fatalf("unexpected owner admin action: %s", adminAction.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/plugins/widget-demo/actions/dashboard"), http.StatusOK)
 
 	missing := alice.get("/api/v1/courses/missing-course/widgets")
 	expectStatus(t, missing, http.StatusNotFound)

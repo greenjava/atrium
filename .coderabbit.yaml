@@ -1,5 +1,5 @@
 # CodeRabbit configuration for pull requests targeting dev.
-language: fr
+language: en-US
 
 tone_instructions: >-
   Focus on correctness, security, course/tenant isolation, SQLite/PostgreSQL

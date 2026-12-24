@@ -7,13 +7,17 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
 jobs:
   review:
     permissions:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.2.0
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@100afa099a9489a222c9da3fae5b24552bd52b74
     with:
       backend: mistral-agents
       model: mistral-5-flash

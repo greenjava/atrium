@@ -34,6 +34,11 @@
   release with `make release-check TAG=vX.Y.Z`.
 - CodeRabbit reviews pull requests targeting `dev` using `.coderabbit.yaml`
   and posts incremental reviews when the PR is updated.
+- AI review (`.github/workflows/ai-review.yml`, powered by
+  `greenjava/ai-review-kit`) reviews pull requests targeting `dev` with
+  Mistral 5 Flash. Automatic reviews are limited to maintainers and explicitly
+  allowed authors, or to pull requests labeled `ai-review` by a maintainer.
+  Review rules live in `.github/ai-review.md`.
 
 ## CodeRabbit review guidance
 

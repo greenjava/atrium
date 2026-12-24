@@ -1,0 +1,25 @@
+name: AI review
+
+on:
+  workflow_run:
+    workflows: ["AI review tests"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  review:
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@v0.2.0
+    with:
+      backend: mistral-agents
+      model: mistral-5-flash
+      reasoning_effort: high
+      allowed_authors: greenjava
+      allowed_associations: OWNER,MEMBER,COLLABORATOR
+      opt_in_label: ai-review
+    secrets:
+      LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}

@@ -76,7 +76,7 @@ class PackageReleaseTest(unittest.TestCase):
         self.assertEqual(resolved, context.resolve())
         self.assertTrue((context / "keep.txt").is_file())
         self.assertFalse(stale.exists())
-        self.assertTrue((context / "data" / ".keep").is_file())
+        self.assertTrue((context / "data" / "README.txt").is_file())
         for out_dir in (Path("."), Path(".."), Path("/")):
             with self.subTest(out_dir=out_dir):
                 with self.assertRaises(ReleaseError):

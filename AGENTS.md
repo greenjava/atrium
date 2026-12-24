@@ -26,8 +26,8 @@ WebAssembly or out-of-process HTTP plugins. It is licensed under AGPL-3.0.
 - Branch from `dev` using `feature/<topic>`, `fix/<topic>` or `chore/<topic>`
   and open pull requests against `dev`; do not push directly to `dev`/`main`.
 - Feature modules must never import another feature module or `internal/app`.
-  Cross-module contracts live in `internal/platform` and are wired in
-  `internal/app`.
+  Cross-module reads use small interfaces declared by the consuming module and
+  wired in `internal/app`; shared contracts live in `internal/platform`.
 - Keep modules thin at the boundary: add focused files where practical, avoid
   duplicating logic and preserve existing naming and package patterns.
 - Never commit secrets, credentials, private keys, `web/dist`, `node_modules`,
@@ -45,8 +45,9 @@ WebAssembly or out-of-process HTTP plugins. It is licensed under AGPL-3.0.
 - Mutations require organization/course/group authorization checks, input
   validation and limits, and audit events where the module records them.
 - Respect existing security boundaries: plugins run in WASM or out-of-process
-  HTTP, outbound HTTP is allowlisted with SSRF protections, and untrusted input
-  is never rendered as raw HTML.
+  HTTP; WASM plugin outbound HTTP is allowlisted with SSRF protections, while
+  out-of-process HTTP sidecar endpoints are trusted configuration. Untrusted
+  input is never rendered as raw HTML.
 
 ## Checks before pushing
 
@@ -78,7 +79,8 @@ Useful commands:
 - CodeRabbit is configured in `.coderabbit.yaml` for PRs targeting `dev` with
   path-specific instructions.
 - Do not recreate removed CodeRabbit CLI/agent workflows or commit sensitive
-  CodeRabbit keys. Release tags and CI checks are the merge gate.
+  CodeRabbit keys. Required CI checks and human verification are the merge gate;
+  release tags are created after merge.
 - For GitHub workflow or release script changes, keep least-privilege
   permissions (`contents: write` only in publish, `packages: write` only in
   container), validate checksums, and verify tag-to-commit mapping before

@@ -26,6 +26,7 @@ type desktop struct {
 	dataDir            string
 	logPath            string
 	url                string
+	publicURL          string
 	openBrowserOnStart bool
 
 	logger      *slog.Logger
@@ -77,32 +78,33 @@ func (d *desktop) start() error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(os.Getenv("ATRIUM_PUBLIC_URL")) == "" {
-		cfg.PublicURL = serverURL(cfg.Addr)
-	}
 	logger := slog.New(slog.NewTextHandler(logFile, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	d.logger = logger
-	logger.Info("starting Atrium desktop", "version", version.Version, "data_dir", dataDir, "addr", cfg.Addr)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
-	application, err := app.New(ctx, cfg, logger)
-	if err != nil {
-		cancel()
-		return fmt.Errorf("start application: %w", err)
-	}
-	d.application = application
-
 	listener, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		cancel()
-		if closeErr := application.Close(); closeErr != nil {
-			logger.Warn("close application after listen failure", "error", closeErr)
-		}
 		return fmt.Errorf("listen on %s: %w", cfg.Addr, err)
 	}
 	d.listener = listener
 	d.url = serverURL(listener.Addr().String())
+	if strings.TrimSpace(os.Getenv("ATRIUM_PUBLIC_URL")) == "" {
+		cfg.PublicURL = d.url
+	}
+	d.publicURL = cfg.PublicURL
+	logger.Info("starting Atrium desktop", "version", version.Version, "data_dir", dataDir, "url", d.url)
+
+	application, err := app.New(ctx, cfg, logger)
+	if err != nil {
+		cancel()
+		if closeErr := listener.Close(); closeErr != nil {
+			logger.Warn("close listener after application failure", "error", closeErr)
+		}
+		return fmt.Errorf("start application: %w", err)
+	}
+	d.application = application
 	d.server = app.NewHTTPServer(listener.Addr().String(), application.Handler)
 	go func() {
 		if err := d.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -151,23 +153,30 @@ func (d *desktop) openTarget(target string) {
 	if target == "" {
 		return
 	}
-	var err error
+	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
 		// #nosec G204 -- fixed OS opener with a local URL/path chosen by the tray.
-		err = exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	case "darwin":
 		// #nosec G204 -- fixed OS opener with a local URL/path chosen by the tray.
-		err = exec.Command("open", target).Start()
+		cmd = exec.Command("open", target)
 	case "linux", "freebsd", "openbsd", "netbsd":
 		// #nosec G204 -- fixed OS opener with a local URL/path chosen by the tray.
-		err = exec.Command("xdg-open", target).Start()
+		cmd = exec.Command("xdg-open", target)
 	default:
-		err = fmt.Errorf("no URL opener for %s", runtime.GOOS)
+		d.logError("open target", fmt.Errorf("no URL opener for %s", runtime.GOOS))
+		return
 	}
-	if err != nil {
+	if err := cmd.Start(); err != nil {
 		d.logError("open target", fmt.Errorf("%s: %w", target, err))
+		return
 	}
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			d.logError("open target", fmt.Errorf("%s: %w", target, err))
+		}
+	}()
 }
 
 func desktopDataDir() (string, error) {

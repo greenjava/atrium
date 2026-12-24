@@ -386,7 +386,7 @@ def build_macos_app_bundle(
     build_version = version.split("-", 1)[0].split("+", 1)[0]
     plist = render_template(
         repo_root / "packaging/macos/Info.plist.tmpl",
-        {"VERSION": version, "BUILD_VERSION": build_version},
+        {"BUILD_VERSION": build_version},
         quote_values=False,
     )
     (contents / "Info.plist").write_text(plist, encoding="utf-8")

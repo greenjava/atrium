@@ -119,9 +119,13 @@ func TestDesktopLifecycle(t *testing.T) {
 		d.stop()
 		t.Fatalf("start desktop: %v", d.startErr)
 	}
-	if !strings.HasPrefix(d.url, "http://127.0.0.1:") {
+	if !strings.HasPrefix(d.url, "http://127.0.0.1:") || strings.HasSuffix(d.url, ":0") {
 		d.stop()
 		t.Fatalf("unexpected desktop URL: %q", d.url)
+	}
+	if d.publicURL != d.url {
+		d.stop()
+		t.Fatalf("public URL %q does not use bound listener URL %q", d.publicURL, d.url)
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	response, err := client.Get(d.url + "/healthz")

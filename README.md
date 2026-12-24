@@ -126,7 +126,8 @@ quit gracefully:
   extension).
 - Windows MSI installers add Start Menu and Desktop shortcuts to
   `atrium-tray.exe`, which runs without a console window.
-- macOS archives contain an `Atrium.app` bundle with a menu bar icon.
+- macOS archives contain an `Atrium.app` bundle with a menu bar icon
+  (macOS 12 Monterey or newer).
 
 By default the tray starts the server on `127.0.0.1:8080`, opens the web
 interface in the default browser and stores its database, uploads, plugins and

@@ -190,15 +190,19 @@ class PackageReleaseTest(unittest.TestCase):
         self.assertTrue(bundled.stat().st_mode & 0o111)
         plist = (contents / "Info.plist").read_text(encoding="utf-8")
         self.assertIn(
-            "<key>CFBundleShortVersionString</key>\n  <string>0.2.0-rc.1</string>",
+            "<key>CFBundleShortVersionString</key>\n  <string>0.2.0</string>",
             plist,
         )
         self.assertIn(
             "<key>CFBundleVersion</key>\n  <string>0.2.0</string>",
             plist,
         )
-        self.assertNotIn("@VERSION@", plist)
+        self.assertNotIn("0.2.0-rc.1", plist)
         self.assertNotIn("@BUILD_VERSION@", plist)
+        self.assertIn(
+            "<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>",
+            plist,
+        )
         self.assertTrue((contents / "Resources" / "AppIcon.icns").is_file())
 
     def test_package_release_requires_license(self) -> None:

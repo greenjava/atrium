@@ -36,6 +36,8 @@ jobs:
   macos-tray:
     name: macOS tray build
     runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@v4
 

@@ -50,9 +50,10 @@ tray application; it does not require administrator elevation. The tray stores
 its data in `%LOCALAPPDATA%\Atrium`.
 
 The macOS archive contains `Atrium.app` with a menu bar icon and the `atrium`
-CLI binary. The tray app stores its data in
-`~/Library/Application Support/Atrium`. The bundle is currently unsigned; users
-may need to allow it in Gatekeeper settings until signing/notarization is added.
+CLI binary. The tray app requires macOS 12 Monterey or newer and stores its
+data in `~/Library/Application Support/Atrium`. The bundle is currently
+unsigned; users may need to allow it in Gatekeeper settings until
+signing/notarization is added.
 
 The container image runs as non-root user `65534`, uses `/data` as working
 directory and volume, and listens on port `8080`. Its database, uploads,

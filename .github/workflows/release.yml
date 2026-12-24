@@ -15,6 +15,7 @@ permissions:
 env:
   GO_VERSION: '1.26.12'
   NODE_VERSION: '24'
+  NFPM_VERSION: v2.49.2
 
 jobs:
   verify:
@@ -67,13 +68,19 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      - name: Build release archives
+      - name: Install nfpm
+        run: |
+          dest="$(.github/scripts/install_nfpm.sh "$NFPM_VERSION" "$RUNNER_TEMP/tools")"
+          echo "$dest" >> "$GITHUB_PATH"
+
+      - name: Build release artifacts
         env:
           VERSION: ${{ needs.verify.outputs.version }}
           COMMIT: ${{ github.sha }}
         run: |
           BUILD_DATE="$(git show -s --format=%cI "$COMMIT")"
-          .github/scripts/package_release.py "$VERSION" dist "$BUILD_DATE"
+          .github/scripts/package_release.py "$VERSION" dist "$BUILD_DATE" \
+            --docker-context docker-context
 
       - name: Smoke test Linux archive
         env:
@@ -120,6 +127,14 @@ jobs:
           curl -fsS "http://127.0.0.1:18081/" | grep -q '<div id="root">'
           curl -fsS "http://127.0.0.1:18081/api/v1/meta" | grep -q "\"version\":\"${VERSION}\""
 
+          deb="dist/atrium_${VERSION}_linux_amd64.deb"
+          deb_root="$tmp/deb"
+          dpkg-deb -x "$deb" "$deb_root"
+          "$deb_root/usr/bin/atrium" version | grep -Fx "atrium ${VERSION}"
+          [ "$(dpkg-deb -f "$deb" Package)" = "atrium" ]
+          test -s "dist/atrium_${VERSION}_linux_amd64.rpm"
+          test -s "dist/atrium_${VERSION}_windows_amd64_setup.msi"
+
       - name: Upload release assets
         uses: actions/upload-artifact@v4
         with:
@@ -127,10 +142,66 @@ jobs:
           path: dist/*
           retention-days: 3
 
+      - name: Upload Docker build context
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-context
+          path: docker-context
+          retention-days: 3
+
+  container:
+    name: Build and publish container image
+    runs-on: ubuntu-latest
+    needs: [verify, build]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Docker build context
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-context
+          path: docker-context
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push multi-arch image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          created="$(git show -s --format=%cI "$REVISION")"
+          tags=(-t "${image}:v${VERSION}" -t "${image}:${VERSION}")
+          if [ "$PRERELEASE" != "true" ]; then
+            tags+=(-t "${image}:latest")
+          fi
+          docker buildx build \
+            --file Dockerfile \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg "VERSION=${VERSION}" \
+            --build-arg "REVISION=${REVISION}" \
+            --build-arg "CREATED=${created}" \
+            --push \
+            "${tags[@]}" \
+            docker-context
+
   publish:
     name: Publish GitHub release
     runs-on: ubuntu-latest
-    needs: [verify, build]
+    needs: [verify, build, container]
     permissions:
       contents: write
     steps:

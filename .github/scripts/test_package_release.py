@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -41,7 +42,10 @@ class PackageReleaseTest(unittest.TestCase):
         for name in (
             "keep.txt",
             "atrium_0.2.0_old.tar.gz",
+            "atrium_0.2.0_old.deb",
+            "atrium_0.2.0_windows_amd64_setup.msi",
             "atrium_0.1.0_linux_amd64.tar.gz",
+            "atrium_0.1.0_linux_amd64.deb",
             "atrium_0.2.0_checksums.txt",
         ):
             (output / name).write_text("sentinel", encoding="utf-8")
@@ -52,8 +56,65 @@ class PackageReleaseTest(unittest.TestCase):
         self.assertEqual(resolved, output.resolve())
         self.assertTrue((output / "keep.txt").is_file())
         self.assertTrue((output / "atrium_0.1.0_linux_amd64.tar.gz").is_file())
+        self.assertTrue((output / "atrium_0.1.0_linux_amd64.deb").is_file())
         self.assertFalse((output / "atrium_0.2.0_old.tar.gz").exists())
+        self.assertFalse((output / "atrium_0.2.0_old.deb").exists())
+        self.assertFalse((output / "atrium_0.2.0_windows_amd64_setup.msi").exists())
         self.assertFalse((output / "atrium_0.2.0_checksums.txt").exists())
+
+    def test_prepare_docker_context(self) -> None:
+        context = self.repo / "docker-context"
+        context.mkdir()
+        (context / "keep.txt").write_text("sentinel", encoding="utf-8")
+        stale = context / "amd64"
+        stale.mkdir()
+        (stale / "atrium").write_bytes(b"old")
+
+        resolved = package_release.prepare_docker_context(
+            Path("docker-context"), self.repo
+        )
+        self.assertEqual(resolved, context.resolve())
+        self.assertTrue((context / "keep.txt").is_file())
+        self.assertFalse(stale.exists())
+        self.assertTrue((context / "data" / ".keep").is_file())
+        for out_dir in (Path("."), Path(".."), Path("/")):
+            with self.subTest(out_dir=out_dir):
+                with self.assertRaises(ReleaseError):
+                    package_release.prepare_docker_context(out_dir, self.repo)
+
+    def test_render_template_rejects_unresolved_placeholders(self) -> None:
+        template = self.root / "template.yaml"
+        template.write_text("value: @KNOWN@\nunknown: @MISSING@\n", encoding="utf-8")
+        with self.assertRaisesRegex(ReleaseError, "@MISSING@"):
+            package_release.render_template(template, {"KNOWN": "ok"})
+
+    @unittest.skipUnless(shutil.which("nfpm"), "nfpm is not installed")
+    def test_nfpm_templates_build_deb_rpm_and_msi(self) -> None:
+        repo_root = SCRIPTS_DIR.parents[1]
+        output = self.root / "packages"
+        output.mkdir()
+        for goos, goarch, binary in (
+            ("linux", "amd64", "atrium"),
+            ("windows", "amd64", "atrium.exe"),
+        ):
+            stage = self.root / f"stage-{goos}-{goarch}"
+            stage.mkdir()
+            executable = stage / binary
+            executable.write_bytes(b"package-test-binary")
+            executable.chmod(0o755)
+            if goos == "linux":
+                package_release.build_linux_packages(
+                    "0.1.0", goarch, stage, output, repo_root
+                )
+                for extension in ("deb", "rpm"):
+                    artifact = output / f"atrium_0.1.0_linux_{goarch}.{extension}"
+                    self.assertGreater(artifact.stat().st_size, 0)
+            else:
+                package_release.build_windows_installer(
+                    "0.1.0", goarch, stage, output, repo_root
+                )
+                artifact = output / f"atrium_0.1.0_windows_{goarch}_setup.msi"
+                self.assertEqual(artifact.read_bytes()[:4], b"\xd0\xcf\x11\xe0")
 
     def test_prepare_out_dir_rejects_repository_ancestors(self) -> None:
         for out_dir in (Path("."), Path(".."), Path("/")):
@@ -111,13 +172,21 @@ class PackageReleaseTest(unittest.TestCase):
     def test_checksums_are_written_and_verified(self) -> None:
         output = self.root / "checksums"
         output.mkdir()
-        archive = output / "atrium_0.2.0_linux_amd64.tar.gz"
-        archive.write_bytes(b"archive")
+        for name in (
+            "atrium_0.2.0_linux_amd64.tar.gz",
+            "atrium_0.2.0_linux_amd64.deb",
+            "atrium_0.2.0_linux_amd64.rpm",
+            "atrium_0.2.0_windows_amd64.zip",
+            "atrium_0.2.0_windows_amd64_setup.msi",
+        ):
+            (output / name).write_bytes(name.encode("utf-8"))
         checksum_file = package_release.write_checksums(output, "0.2.0")
         self.assertTrue(checksum_file.is_file())
+        lines = checksum_file.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 5)
         package_release.verify_checksums(checksum_file)
 
-        archive.write_bytes(b"tampered")
+        (output / "atrium_0.2.0_linux_amd64.deb").write_bytes(b"tampered")
         with self.assertRaisesRegex(ReleaseError, "checksum mismatch"):
             package_release.verify_checksums(checksum_file)
 

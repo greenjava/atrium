@@ -1,0 +1,43 @@
+name: "atrium"
+arch: @ARCH@
+platform: "linux"
+version: @VERSION@
+version_schema: "semver"
+release: "1"
+section: "web"
+priority: "optional"
+maintainer: "Julien Waechter <julien.waechter@gmail.com>"
+vendor: "Atrium Contributors"
+homepage: "https://github.com/greenjava/atrium"
+license: "AGPL-3.0-only"
+description: |
+  Atrium is a lightweight, self-hosted learning management system
+  distributed as a single Go binary with an embedded web interface.
+depends:
+  - "ca-certificates"
+contents:
+  - src: @BINARY@
+    dst: "/usr/bin/atrium"
+    file_info:
+      mode: 0755
+  - src: @README@
+    dst: "/usr/share/doc/atrium/README.md"
+    file_info:
+      mode: 0644
+  - src: @CHANGELOG@
+    dst: "/usr/share/doc/atrium/CHANGELOG.md"
+    file_info:
+      mode: 0644
+  - src: @LICENSE@
+    dst: "/usr/share/doc/atrium/LICENSE"
+    file_info:
+      mode: 0644
+  - src: @SYSTEMD_UNIT@
+    dst: "/usr/lib/systemd/system/atrium.service"
+    file_info:
+      mode: 0644
+  - src: @SYSTEMD_ENV@
+    dst: "/etc/atrium/atrium.env"
+    type: "config|noreplace"
+    file_info:
+      mode: 0640

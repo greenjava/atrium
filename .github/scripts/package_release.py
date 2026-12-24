@@ -8,7 +8,9 @@ import datetime as dt
 import gzip
 import hashlib
 import io
+import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -33,6 +35,29 @@ TARGETS = (
     ("windows", "amd64"),
     ("windows", "arm64"),
 )
+NFPM_REQUIRED_VERSION = "2.49.2"
+PLACEHOLDER_RE = re.compile(r"@[A-Z0-9_]+@")
+
+
+def artifact_patterns(version: str) -> tuple[str, ...]:
+    return (
+        f"atrium_{version}_*.tar.gz",
+        f"atrium_{version}_*.zip",
+        f"atrium_{version}_*.deb",
+        f"atrium_{version}_*.rpm",
+        f"atrium_{version}_*_setup.msi",
+    )
+
+
+def artifact_paths(out_dir: Path, version: str) -> list[Path]:
+    paths: set[Path] = set()
+    for pattern in artifact_patterns(version):
+        paths.update(
+            path
+            for path in out_dir.glob(pattern)
+            if path.is_file() or path.is_symlink()
+        )
+    return sorted(paths)
 
 
 def validate_version(raw: str) -> str:
@@ -56,9 +81,7 @@ def prepare_out_dir(out_dir: Path, repo_root: Path, version: str) -> Path:
     if not resolved.is_dir():
         raise ReleaseError(f"release output path {resolved} is not a directory")
 
-    patterns = (
-        f"atrium_{version}_*.tar.gz",
-        f"atrium_{version}_*.zip",
+    patterns = artifact_patterns(version) + (
         f"atrium_{version}_checksums.txt",
     )
     for pattern in patterns:
@@ -153,17 +176,139 @@ def verify_checksums(checksum_file: Path) -> None:
 
 
 def write_checksums(out_dir: Path, version: str) -> Path:
-    artifacts = sorted(
-        list(out_dir.glob(f"atrium_{version}_*.tar.gz"))
-        + list(out_dir.glob(f"atrium_{version}_*.zip"))
-    )
+    artifacts = artifact_paths(out_dir, version)
     if not artifacts:
-        raise ReleaseError(f"no release archives found in {out_dir}")
+        raise ReleaseError(f"no release artifacts found in {out_dir}")
     checksum_file = out_dir / f"atrium_{version}_checksums.txt"
     lines = [f"{file_sha256(path)}  {path.name}" for path in artifacts]
     checksum_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     verify_checksums(checksum_file)
     return checksum_file
+
+
+def render_template(template: Path, values: dict[str, str]) -> str:
+    text = template.read_text(encoding="utf-8")
+    for key, value in values.items():
+        text = text.replace(f"@{key}@", json.dumps(value))
+    leftover = sorted(set(PLACEHOLDER_RE.findall(text)))
+    if leftover:
+        raise ReleaseError(
+            f"unresolved template placeholders in {template}: {', '.join(leftover)}"
+        )
+    return text
+
+
+def require_tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        raise ReleaseError(
+            f"{name} not found in PATH; install nFPM {NFPM_REQUIRED_VERSION} "
+            "to build Linux packages and the Windows installer"
+        )
+    return path
+
+
+def build_linux_packages(
+    version: str,
+    goarch: str,
+    stage: Path,
+    out_dir: Path,
+    repo_root: Path,
+) -> None:
+    nfpm = require_tool("nfpm")
+    template = repo_root / "packaging/linux/nfpm.yaml.tmpl"
+    config_text = render_template(
+        template,
+        {
+            "ARCH": goarch,
+            "VERSION": version,
+            "BINARY": str(stage / "atrium"),
+            "README": str(repo_root / "README.md"),
+            "CHANGELOG": str(repo_root / "CHANGELOG.md"),
+            "LICENSE": str(repo_root / "LICENSE"),
+            "SYSTEMD_UNIT": str(repo_root / "packaging/systemd/atrium.service"),
+            "SYSTEMD_ENV": str(repo_root / "packaging/systemd/atrium.env"),
+        },
+    )
+    with tempfile.TemporaryDirectory(prefix="atrium-nfpm-") as tmp:
+        config = Path(tmp) / "nfpm.yaml"
+        config.write_text(config_text, encoding="utf-8")
+        for packager, extension in (("deb", "deb"), ("rpm", "rpm")):
+            target = out_dir / f"atrium_{version}_linux_{goarch}.{extension}"
+            subprocess.run(
+                [
+                    nfpm,
+                    "pkg",
+                    "--config",
+                    str(config),
+                    "--packager",
+                    packager,
+                    "--target",
+                    str(target),
+                ],
+                cwd=repo_root,
+                check=True,
+            )
+
+
+def build_windows_installer(
+    version: str,
+    goarch: str,
+    stage: Path,
+    out_dir: Path,
+    repo_root: Path,
+) -> None:
+    nfpm = require_tool("nfpm")
+    template = repo_root / "packaging/windows/nfpm.yaml.tmpl"
+    config_text = render_template(
+        template,
+        {
+            "ARCH": goarch,
+            "VERSION": version,
+            "BINARY": str(stage / "atrium.exe"),
+            "README": str(repo_root / "README.md"),
+            "CHANGELOG": str(repo_root / "CHANGELOG.md"),
+            "LICENSE": str(repo_root / "LICENSE"),
+        },
+    )
+    with tempfile.TemporaryDirectory(prefix="atrium-msi-") as tmp:
+        config = Path(tmp) / "nfpm.yaml"
+        config.write_text(config_text, encoding="utf-8")
+        target = out_dir / f"atrium_{version}_windows_{goarch}_setup.msi"
+        subprocess.run(
+            [
+                nfpm,
+                "pkg",
+                "--config",
+                str(config),
+                "--packager",
+                "msi",
+                "--target",
+                str(target),
+            ],
+            cwd=repo_root,
+            check=True,
+        )
+
+
+def prepare_docker_context(context: Path, repo_root: Path) -> Path:
+    if not context.is_absolute():
+        context = repo_root / context
+    context.mkdir(parents=True, exist_ok=True)
+    resolved = context.resolve()
+    if resolved == Path("/") or resolved == repo_root or resolved in repo_root.parents:
+        raise ReleaseError(
+            f"refusing to use Docker context {resolved} because it contains the repository"
+        )
+    for child in ("amd64", "arm64", "data"):
+        target = resolved / child
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            target.unlink()
+    (resolved / "data").mkdir(parents=True)
+    (resolved / "data" / ".keep").write_text("", encoding="utf-8")
+    return resolved
 
 
 def build_target(
@@ -214,6 +359,7 @@ def package_release(
     build_date: str,
     out_dir: Path,
     repo_root: Path,
+    docker_context: Path | None = None,
 ) -> Path:
     repo_root = repo_root.resolve()
     for required in (
@@ -226,6 +372,10 @@ def package_release(
             raise ReleaseError(f"missing required release input: {required}")
 
     output = prepare_out_dir(out_dir, repo_root, version)
+    docker_output = None
+    if docker_context is not None:
+        docker_output = prepare_docker_context(docker_context, repo_root)
+
     tmp_root = Path(tempfile.mkdtemp(prefix="atrium-release-"))
     try:
         for goos, goarch in TARGETS:
@@ -236,15 +386,42 @@ def package_release(
             build_target(
                 version, commit, build_date, goos, goarch, stage, repo_root
             )
-            if goos == "windows":
+            if goos == "linux":
+                create_tar_gz(stage, output / f"{name}.tar.gz", name)
+                build_linux_packages(version, goarch, stage, output, repo_root)
+                if docker_output is not None:
+                    arch_dir = docker_output / goarch
+                    arch_dir.mkdir()
+                    shutil.copy2(stage / "atrium", arch_dir / "atrium")
+                    (arch_dir / "atrium").chmod(0o755)
+            elif goos == "windows":
                 create_zip(stage, output / f"{name}.zip", name)
+                build_windows_installer(version, goarch, stage, output, repo_root)
             else:
                 create_tar_gz(stage, output / f"{name}.tar.gz", name)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
+    for goos, goarch in TARGETS:
+        if goos == "linux":
+            expected = [
+                output / f"atrium_{version}_linux_{goarch}.tar.gz",
+                output / f"atrium_{version}_linux_{goarch}.deb",
+                output / f"atrium_{version}_linux_{goarch}.rpm",
+            ]
+        elif goos == "windows":
+            expected = [
+                output / f"atrium_{version}_windows_{goarch}.zip",
+                output / f"atrium_{version}_windows_{goarch}_setup.msi",
+            ]
+        else:
+            expected = [output / f"atrium_{version}_{goos}_{goarch}.tar.gz"]
+        for path in expected:
+            if not path.is_file() or path.stat().st_size == 0:
+                raise ReleaseError(f"missing release artifact: {path}")
+
     checksum_file = write_checksums(output, version)
-    print(f"Release archives written to {output} ({checksum_file.name})")
+    print(f"Release artifacts written to {output} ({checksum_file.name})")
     return output
 
 
@@ -281,6 +458,11 @@ def main(argv: list[str] | None = None) -> int:
         default=REPO_ROOT,
         help="repository root (defaults to this script's repository)",
     )
+    parser.add_argument(
+        "--docker-context",
+        type=Path,
+        help="also stage linux binaries for a Docker build in this directory",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -288,7 +470,12 @@ def main(argv: list[str] | None = None) -> int:
         repo_root = args.repo_root.resolve()
         commit = args.commit or default_commit(repo_root)
         package_release(
-            version, commit, args.build_date, Path(args.out_dir), repo_root
+            version,
+            commit,
+            args.build_date,
+            Path(args.out_dir),
+            repo_root,
+            docker_context=args.docker_context,
         )
     except (ReleaseError, OSError, subprocess.CalledProcessError) as exc:
         print(f"release packaging error: {exc}", file=sys.stderr)

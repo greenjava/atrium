@@ -4,24 +4,53 @@ Atrium uses [Semantic Versioning](https://semver.org/) tags of the form
 `vMAJOR.MINOR.PATCH` (prereleases such as `v0.2.0-rc.1` are also supported).
 The Git tag is the release trigger: pushing a tag runs the
 [`Release`](../.github/workflows/release.yml) workflow, which validates release
-metadata, builds and packages cross-platform binaries, smoke-tests the Linux
-archive and publishes a GitHub Release.
+metadata, builds archives, Linux packages, a Windows installer and a
+multi-architecture container image, smoke-tests the Linux artifacts and
+publishes a GitHub Release.
 
 ## Release artifacts
 
-Each release publishes archives for these targets:
+Each release publishes these artifacts:
 
-| OS | Architectures | Archive |
-| --- | --- | --- |
-| Linux | `amd64`, `arm64` | `atrium_<version>_linux_<arch>.tar.gz` |
-| macOS | `amd64`, `arm64` | `atrium_<version>_darwin_<arch>.tar.gz` |
-| Windows | `amd64`, `arm64` | `atrium_<version>_windows_<arch>.zip` |
+| Artifact | Names |
+| --- | --- |
+| Linux archives | `atrium_<version>_linux_<arch>.tar.gz` |
+| macOS archives | `atrium_<version>_darwin_<arch>.tar.gz` |
+| Windows archives | `atrium_<version>_windows_<arch>.zip` |
+| Linux packages | `atrium_<version>_linux_<arch>.deb`, `atrium_<version>_linux_<arch>.rpm` |
+| Windows installer | `atrium_<version>_windows_<arch>_setup.msi` |
+| Checksums | `atrium_<version>_checksums.txt` |
+| Container image | `ghcr.io/greenjava/atrium:<version>`, `:v<version>`, `:latest` (final releases only) |
 
-Every archive contains the `atrium` binary (`atrium.exe` on Windows),
-`README.md`, `CHANGELOG.md` and `LICENSE` in a versioned top-level directory. A
-`atrium_<version>_checksums.txt` file with SHA-256 checksums is published
-alongside the archives. Binaries embed the release version, full commit SHA
-and commit timestamp; `atrium version` prints them.
+Supported binaries and packages: Linux `amd64`/`arm64`, macOS `amd64`/`arm64`
+and Windows `amd64`/`arm64`. Every archive contains the `atrium` binary
+(`atrium.exe` on Windows), `README.md`, `CHANGELOG.md` and `LICENSE` in a
+versioned top-level directory. The checksum file covers every archive, package
+and installer; the container image is distributed separately via GHCR.
+
+Linux packages also include:
+
+- `/usr/bin/atrium`
+- `/usr/share/doc/atrium/{README.md,CHANGELOG.md,LICENSE}`
+- `/usr/lib/systemd/system/atrium.service`
+- `/etc/atrium/atrium.env` (marked as a configuration file to preserve local
+  edits on upgrade)
+
+The `atrium.service` unit runs with a systemd dynamic user, stores persistent
+data in `/var/lib/atrium` and reads optional overrides from
+`/etc/atrium/atrium.env`.
+
+The Windows MSI installs per-user under `%LOCALAPPDATA%\Programs\Atrium` with
+Start Menu and Desktop shortcuts and does not require administrator elevation.
+Data created by the server stays next to the installed binary unless configured
+otherwise.
+
+The container image runs as non-root user `65534`, uses `/data` as working
+directory and volume, and listens on port `8080`. Its database, uploads,
+plugins and backups default to that volume.
+
+Binaries embed the release version, full commit SHA and commit timestamp;
+`atrium version` prints them.
 
 ## Preparing a release
 
@@ -31,7 +60,7 @@ and commit timestamp; `atrium version` prints them.
    `## [X.Y.Z] - YYYY-MM-DD` section and update the comparison links.
 3. Bump the source version in `internal/platform/version/version.go` and
    `web/package.json` (and `web/package-lock.json`) to `X.Y.Z`.
-4. Validate the metadata and, if desired, build the archives locally:
+4. Validate the metadata and, if desired, build the release artifacts locally:
 
    ```bash
    make release-check TAG=vX.Y.Z
@@ -40,8 +69,13 @@ and commit timestamp; `atrium version` prints them.
 
    `make release-check` validates the tag format, the changelog section and
    that both version files match the tag. `make release-build` requires the
-   frontend build and Python 3, compiles all targets into `dist/` and verifies
-   checksums.
+   frontend build, Python 3 and nFPM 2.49.2 in `PATH`, builds all archives,
+   `.deb`/`.rpm` packages and `.msi` installers into `dist/`, and verifies
+   checksums. On Linux `amd64`, nFPM can be installed with
+   `.github/scripts/install_nfpm.sh v2.49.2 /path/to/tools`.
+   The release workflow additionally passes `--docker-context docker-context`
+   so the `container` job can build the multi-architecture image from the
+   Linux binaries produced by the same packaging run.
 5. Open a release preparation pull request targeting `dev`, merge it once CI
    and review are green.
 6. Create an annotated tag on the `dev` commit and push it:
@@ -63,19 +97,21 @@ and commit timestamp; `atrium version` prints them.
    git push origin main
    ```
 
-8. Watch the `Release` workflow finish. It has three jobs: `verify`
+8. Watch the `Release` workflow finish. It has four jobs: `verify`
    (tag/changelog/version validation and release notes extraction), `build`
-   (frontend build, cross-compilation, packaging, checksums and a Linux binary
-   smoke test) and `publish` (checksum re-verification, draft release upload
-   and a second tag-to-commit check before publishing). Only `publish` has
-   `contents: write`; the workflow needs no custom secrets beyond the
-   repository `GITHUB_TOKEN`. Prefer protecting release tags with a repository
-   ruleset so only maintainers can move or delete them.
+   (frontend build, cross-compilation, archives, Linux packages, Windows
+   installers, checksums, Docker build context and Linux/`.deb` smoke tests),
+   `container` (multi-architecture image build and push to GHCR) and `publish`
+   (checksum re-verification, draft release upload and a second tag-to-commit
+   check before publishing). Only `container` has `packages: write`, only
+   `publish` has `contents: write`, and no custom secrets are needed beyond
+   the repository `GITHUB_TOKEN`. Prefer protecting release tags with a
+   repository ruleset so only maintainers can move or delete them.
 
 ## Verifying a published release
 
-Download the archive for your platform and the checksums file from the GitHub
-Release page, then verify and run it:
+Download the artifacts for your platform and the checksums file from the
+GitHub Release page, then verify and run them:
 
 ```bash
 sha256sum -c atrium_X.Y.Z_checksums.txt --ignore-missing
@@ -84,14 +120,39 @@ tar -xzf atrium_X.Y.Z_linux_amd64.tar.gz
 ./atrium_X.Y.Z_linux_amd64/atrium serve
 ```
 
-On Windows, extract the `.zip` archive and run `atrium.exe version` or
-`atrium.exe serve`. Prerelease tags create GitHub prereleases automatically.
+On Debian/Ubuntu and RPM-based distributions:
+
+```bash
+sudo apt install ./atrium_X.Y.Z_linux_amd64.deb
+# or: sudo dnf install ./atrium_X.Y.Z_linux_amd64.rpm
+sudoedit /etc/atrium/atrium.env
+sudo systemctl enable --now atrium
+```
+
+On Windows, run `atrium_X.Y.Z_windows_amd64_setup.msi` (or the matching
+`arm64` installer) for a per-user installation with shortcuts. The `.zip`
+archive remains available for manual or server deployments; run
+`atrium.exe version` or `atrium.exe serve`.
+
+With Docker:
+
+```bash
+docker run -d --name atrium -p 8080:8080 \
+  -v atrium-data:/data ghcr.io/greenjava/atrium:X.Y.Z
+```
+
+Prerelease tags create GitHub prereleases automatically and do not update the
+`latest` container tag. The GHCR package is linked to the repository; adjust
+its visibility in the package settings after the first publish if needed.
 
 ## Failure and rollback
 
-- If `verify` or `build` fails, no GitHub Release is created. Fix the metadata
-  or build issue on `dev`, delete the local/remote tag, and tag the corrected
-  commit again. Do not move a tag that has already been published.
+- If `verify` or `build` fails, no GitHub Release is created and no container
+  image is pushed. Fix the metadata or build issue on `dev`, delete the
+  local/remote tag, and tag the corrected commit again. Do not move a tag that
+  has already been published.
+- If `container` fails, the image was not published and the release is not
+  published. Fix the cause and re-run the workflow from the same tag.
 - If `publish` fails after the workflow ran validation and build, inspect the
   failed job, remove any partial release if necessary and re-run the workflow
   from the same tag once the cause is fixed.

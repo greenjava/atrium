@@ -73,7 +73,7 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           BUILD_DATE="$(git show -s --format=%cI "$COMMIT")"
-          .github/scripts/package-release.sh "$VERSION" dist "$BUILD_DATE"
+          .github/scripts/package_release.py "$VERSION" dist "$BUILD_DATE"
 
       - name: Smoke test Linux archive
         env:
@@ -134,6 +134,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download release notes
         uses: actions/download-artifact@v4
         with:
@@ -153,17 +155,24 @@ jobs:
           cd dist
           sha256sum -c "atrium_${VERSION}_checksums.txt"
 
-      - name: Create GitHub release
+      - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
+          resolved="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v tag="refs/tags/$TAG" '$2 == tag { direct=$1 } $2 == tag "^{}" { peeled=$1 } END { print (peeled != "" ? peeled : direct) }')"
+          if [ "$resolved" != "$COMMIT" ]; then
+            echo "tag $TAG resolves to ${resolved:-<missing>}, expected $COMMIT" >&2
+            exit 1
+          fi
           args=(
             release create "$TAG" dist/*
             --repo "$GITHUB_REPOSITORY"
             --verify-tag
+            --draft
             --title "Atrium $TAG"
             --notes-file release-notes/release-notes.md
           )
@@ -171,3 +180,18 @@ jobs:
             args+=(--prerelease)
           fi
           gh "${args[@]}"
+
+      - name: Verify tag and publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          resolved="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v tag="refs/tags/$TAG" '$2 == tag { direct=$1 } $2 == tag "^{}" { peeled=$1 } END { print (peeled != "" ? peeled : direct) }')"
+          if [ "$resolved" != "$COMMIT" ]; then
+            echo "tag $TAG moved to ${resolved:-<missing>} during publication; removing draft release" >&2
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

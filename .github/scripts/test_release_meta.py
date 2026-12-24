@@ -107,6 +107,44 @@ class ReleaseMetaTest(unittest.TestCase):
         with self.assertRaisesRegex(release_meta.ReleaseError, "semantic version"):
             release_meta.parse_tag("0.2.0")
 
+    def test_rejects_leading_zero_in_numeric_prerelease_identifiers(self) -> None:
+        for tag in ("v0.2.0-01", "v0.2.0-rc.01"):
+            with self.subTest(tag=tag):
+                with self.assertRaisesRegex(
+                    release_meta.ReleaseError, "semantic version"
+                ):
+                    release_meta.parse_tag(tag)
+        for tag, expected in (
+            ("v0.2.0-0", "0.2.0-0"),
+            ("v0.2.0-rc.1", "0.2.0-rc.1"),
+            ("v0.2.0-rc01", "0.2.0-rc01"),
+        ):
+            with self.subTest(tag=tag):
+                version, prerelease = release_meta.parse_tag(tag)
+                self.assertEqual(version, expected)
+                self.assertTrue(prerelease)
+
+    def test_preserves_mid_section_links_and_code_fence_headings(self) -> None:
+        body = "\n".join(
+            (
+                "- before link",
+                "[ref]: https://example.test",
+                "- after link",
+                "",
+                "```md",
+                "## not a heading",
+                "```",
+                "- after fence",
+            )
+        )
+        self.write_release("0.2.0", section_body=body)
+        notes = release_meta.extract_changelog_section(self.changelog, "0.2.0")
+        self.assertIn("[ref]: https://example.test", notes)
+        self.assertIn("- after link", notes)
+        self.assertIn("## not a heading", notes)
+        self.assertIn("- after fence", notes)
+        self.assertNotIn("[0.1.0]:", notes)
+
     def test_rejects_version_mismatch(self) -> None:
         self.write_release("0.2.0", go_version="0.1.0")
         with self.assertRaisesRegex(release_meta.ReleaseError, "does not match"):

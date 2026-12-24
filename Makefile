@@ -74,4 +74,4 @@ release-check:
 	python3 .github/scripts/release_meta.py --tag "$(TAG)" >/dev/null
 
 release-build: release-check web-build
-	COMMIT="$(COMMIT)" .github/scripts/package-release.sh "$(TAG)" dist "$(BUILD_DATE)"
+	COMMIT="$(COMMIT)" .github/scripts/package_release.py "$(TAG)" dist "$(BUILD_DATE)"

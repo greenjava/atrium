@@ -546,8 +546,11 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - architecture import-boundary tests;
 - plugin runtime tests: manifest validation, sandbox timeout recovery,
   example plugin actions, event dispatch and per-plugin storage persistence;
-- release metadata and packaging script tests, plus release workflow checks
-  on version tags (see [`docs/RELEASING.md`](docs/RELEASING.md));
+- local `make check`: Go and web checks only; release metadata checks run
+  through `make release-check` and release package scripts are tested by CI;
+- CI `workflow-scripts`: release metadata and packaging unit tests; the
+  release workflow validates metadata, packages archives and publishes on
+  version tags (see [`docs/RELEASING.md`](docs/RELEASING.md));
 - translation key and placeholder parity tests between `en.json` and `fr.json`;
 - frontend linting, formatting and import order with Biome, strict TypeScript
   checks (`noUncheckedIndexedAccess`, `noImplicitReturns`, etc.) and production
@@ -559,8 +562,8 @@ checks), `go-tests` (race tests with coverage artifact), `postgres-tests`
 (race suite against PostgreSQL 17 with isolated schemas), `ts-quality` (Biome
 check, TypeScript checks, build), `build-and-smoke` (single binary serving
 SPA, API and example plugins), `security` (`govulncheck`, `npm audit`),
-`workflow-scripts` (release script unit tests and shell syntax) and `PR checks`
-(title format and PR template sections). See
+`workflow-scripts` (release metadata and packaging script unit tests) and
+`PR checks` (title format and PR template sections). See
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for the PR and CodeRabbit workflow and
 [`docs/RELEASING.md`](docs/RELEASING.md) for the tagged release process.
 

@@ -24,10 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check shell syntax
-        run: bash -n .github/scripts/package-release.sh
-
-      - name: Test release metadata scripts
+      - name: Test release scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 
   ts-quality:

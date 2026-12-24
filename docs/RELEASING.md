@@ -40,7 +40,8 @@ and commit timestamp; `atrium version` prints them.
 
    `make release-check` validates the tag format, the changelog section and
    that both version files match the tag. `make release-build` requires the
-   frontend build, compiles all targets into `dist/` and verifies checksums.
+   frontend build and Python 3, compiles all targets into `dist/` and verifies
+   checksums.
 5. Open a release preparation pull request targeting `dev`, merge it once CI
    and review are green.
 6. Create an annotated tag on the `dev` commit and push it:
@@ -65,9 +66,11 @@ and commit timestamp; `atrium version` prints them.
 8. Watch the `Release` workflow finish. It has three jobs: `verify`
    (tag/changelog/version validation and release notes extraction), `build`
    (frontend build, cross-compilation, packaging, checksums and a Linux binary
-   smoke test) and `publish` (checksum re-verification and GitHub Release
-   creation). Only `publish` has `contents: write`; the workflow needs no
-   custom secrets beyond the repository `GITHUB_TOKEN`.
+   smoke test) and `publish` (checksum re-verification, draft release upload
+   and a second tag-to-commit check before publishing). Only `publish` has
+   `contents: write`; the workflow needs no custom secrets beyond the
+   repository `GITHUB_TOKEN`. Prefer protecting release tags with a repository
+   ruleset so only maintainers can move or delete them.
 
 ## Verifying a published release
 

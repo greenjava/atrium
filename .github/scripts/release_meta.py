@@ -11,15 +11,18 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SEMVER_IDENTIFIER = r"(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 TAG_RE = re.compile(
     r"^v(?P<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
-    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$"
+    rf"(?:-{SEMVER_IDENTIFIER}(?:\.{SEMVER_IDENTIFIER})*)?)$"
 )
 GO_VERSION_RE = re.compile(r'(?m)^\s*Version\s*=\s*"([^"]+)"\s*$')
 CHANGELOG_HEADING_RE = re.compile(
     r"^##\s+\[(?P<version>[^\]]+)\]\s*(?:-\s*(?P<date>\d{4}-\d{2}-\d{2}))?\s*$"
 )
-SECTION_END_RE = re.compile(r"^(?:##\s+|\[[^\]]+\]:\s*)", re.MULTILINE)
+SECTION_END_RE = re.compile(r"^##\s+")
+FENCE_RE = re.compile(r"^\s{0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+LINK_DEFINITION_RE = re.compile(r"^ {0,3}\[[^\]]+\]:\s+\S")
 
 
 class ReleaseError(Exception):
@@ -57,6 +60,56 @@ def read_version_files(version_file: Path, package_json: Path) -> tuple[str, str
     return go_match.group(1), package_version
 
 
+def _fence_marker(line: str) -> tuple[str, int] | None:
+    match = FENCE_RE.match(line)
+    if match is None:
+        return None
+    marker = match.group("fence")
+    if marker[0] == "`" and "`" in match.group("info"):
+        return None
+    return marker[0], len(marker)
+
+
+def _section_lines(lines: list[str], start: int) -> list[str]:
+    fence: tuple[str, int] | None = None
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        candidate = _fence_marker(line)
+        if fence is None:
+            if candidate is not None:
+                fence = candidate
+            elif SECTION_END_RE.match(line):
+                end = index
+                break
+        elif candidate is not None:
+            match = FENCE_RE.match(line)
+            if (
+                match is not None
+                and candidate[1] >= fence[1]
+                and not match.group("info").strip()
+            ):
+                fence = None
+    body_lines = lines[start + 1 : end]
+
+    # Only trailing link reference definitions belong to the changelog file
+    # rather than to the release notes. Link definitions in the middle of a
+    # section stay in the notes.
+    trim_index = len(body_lines)
+    index = len(body_lines) - 1
+    while index >= 0:
+        line = body_lines[index]
+        if not line.strip():
+            index -= 1
+            continue
+        if LINK_DEFINITION_RE.match(line):
+            trim_index = index
+            index -= 1
+            continue
+        break
+    return body_lines[:trim_index]
+
+
 def extract_changelog_section(changelog: Path, version: str) -> str:
     try:
         lines = changelog.read_text(encoding="utf-8").splitlines()
@@ -88,12 +141,7 @@ def extract_changelog_section(changelog: Path, version: str) -> str:
             f"changelog date {release_date!r} for [{version}] is invalid"
         ) from exc
 
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        if SECTION_END_RE.match(lines[index]):
-            end = index
-            break
-    body = "\n".join(lines[start + 1 : end]).strip()
+    body = "\n".join(_section_lines(lines, start)).strip()
     if not body:
         raise ReleaseError(f"changelog section [{version}] is empty")
     return body + "\n"

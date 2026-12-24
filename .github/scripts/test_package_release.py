@@ -92,6 +92,22 @@ class PackageReleaseTest(unittest.TestCase):
             self.assertEqual(sorted(archive.namelist()), ["atrium_top/README.md", "atrium_top/atrium"])
             self.assertEqual(archive.read("atrium_top/atrium"), b"binary-data")
 
+    def test_package_release_requires_license(self) -> None:
+        (self.repo / "web" / "dist").mkdir(parents=True)
+        (self.repo / "web" / "dist" / "index.html").write_text(
+            "index", encoding="utf-8"
+        )
+        (self.repo / "README.md").write_text("readme", encoding="utf-8")
+        (self.repo / "CHANGELOG.md").write_text("changelog", encoding="utf-8")
+        with self.assertRaisesRegex(ReleaseError, "LICENSE"):
+            package_release.package_release(
+                "0.2.0",
+                "commit",
+                "2026-12-24T00:00:00Z",
+                Path("dist"),
+                self.repo,
+            )
+
     def test_checksums_are_written_and_verified(self) -> None:
         output = self.root / "checksums"
         output.mkdir()

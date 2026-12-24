@@ -7,7 +7,7 @@ import "fmt"
 // -ldflags "-X github.com/jwaechter/atrium/internal/platform/version.Version=...".
 var (
 	// Version is the Atrium application version.
-	Version = "0.1.0"
+	Version = "0.2.0"
 	// Commit is the source revision the binary was built from.
 	Commit = "unknown"
 	// BuildDate is the UTC build timestamp.

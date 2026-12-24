@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
 ### Added
 
 - GNU Affero General Public License v3.0 (`LICENSE`), included in release
@@ -48,5 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release automation producing Linux, macOS and Windows archives with SHA-256
   checksums and GitHub releases from version tags.
 
-[Unreleased]: https://github.com/greenjava/atrium/compare/v0.1.0...dev
+[Unreleased]: https://github.com/greenjava/atrium/compare/v0.2.0...dev
+[0.2.0]: https://github.com/greenjava/atrium/releases/tag/v0.2.0
 [0.1.0]: https://github.com/greenjava/atrium/releases/tag/v0.1.0

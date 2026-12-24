@@ -1,8 +1,10 @@
 SHELL := /bin/bash
 BIN := bin/atrium
 GOFLAGS ?=
+COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-.PHONY: setup web-install web-build build run dev test test-race test-cover fmt-check lint check clean examples-build demo-plugins
+.PHONY: setup web-install web-build build run dev test test-race test-cover fmt-check lint check clean examples-build demo-plugins release-check release-build
 
 setup:
 	go mod download
@@ -55,7 +57,7 @@ lint: web-build fmt-check
 check: lint test-race
 
 clean:
-	rm -rf bin coverage.out coverage.html web/dist
+	rm -rf bin coverage.out coverage.html web/dist dist
 
 examples-build:
 	cd examples/plugins/study-tips/src && GOOS=wasip1 GOARCH=wasm go build -trimpath -ldflags="-s -w" -o ../plugin.wasm .
@@ -66,3 +68,10 @@ examples-build:
 demo-plugins:
 	mkdir -p plugins
 	cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo examples/plugins/remote-tips plugins/
+
+release-check:
+	@if [ -z "$(TAG)" ]; then echo "Usage: make release-check TAG=vX.Y.Z" >&2; exit 1; fi
+	python3 .github/scripts/release_meta.py --tag "$(TAG)" >/dev/null
+
+release-build: release-check web-build
+	COMMIT="$(COMMIT)" .github/scripts/package_release.py "$(TAG)" dist "$(BUILD_DATE)"

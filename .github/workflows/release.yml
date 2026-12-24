@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26.12'
+  NODE_VERSION: '24'
+
+jobs:
+  verify:
+    name: Verify release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag, version files and changelog
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 .github/scripts/release_meta.py \
+            --tag "$TAG" \
+            --notes-out "$RUNNER_TEMP/release-notes.md" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          retention-days: 3
+
+  build:
+    name: Build and smoke test release
+    runs-on: ubuntu-latest
+    needs: [verify]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build release archives
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          BUILD_DATE="$(git show -s --format=%cI "$COMMIT")"
+          .github/scripts/package_release.py "$VERSION" dist "$BUILD_DATE"
+
+      - name: Smoke test Linux archive
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          tar -xzf "dist/atrium_${VERSION}_linux_amd64.tar.gz" -C "$tmp"
+          app="$tmp/atrium_${VERSION}_linux_amd64/atrium"
+          version_output="$("$app" version)"
+          echo "$version_output"
+          grep -Fx "atrium ${VERSION}" <<<"$version_output"
+          grep -Fx "commit: ${COMMIT}" <<<"$version_output"
+
+          work="$tmp/run"
+          mkdir -p "$work/plugins"
+          export ATRIUM_DB_DSN="$work/atrium.db"
+          export ATRIUM_ADDR=127.0.0.1:18081
+          export ATRIUM_BCRYPT_COST=4
+          export ATRIUM_PLUGINS_DIR="$work/plugins"
+          export ATRIUM_PLUGIN_DATA_DIR="$work/plugin-data"
+          export ATRIUM_FILES_DIR="$work/files"
+          export ATRIUM_BACKUP_DIR="$work/backups"
+
+          "$app" serve >"$work/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat "$work/server.log"' EXIT
+
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:18081/healthz" >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            echo "server did not become ready"
+            exit 1
+          fi
+
+          curl -fsS "http://127.0.0.1:18081/healthz" | grep -q "\"version\":\"${VERSION}\""
+          curl -fsS "http://127.0.0.1:18081/" | grep -q '<div id="root">'
+          curl -fsS "http://127.0.0.1:18081/api/v1/meta" | grep -q "\"version\":\"${VERSION}\""
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/*
+          retention-days: 3
+
+  publish:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    needs: [verify, build]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Verify checksums
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          cd dist
+          sha256sum -c "atrium_${VERSION}_checksums.txt"
+
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          resolved="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v tag="refs/tags/$TAG" '$2 == tag { direct=$1 } $2 == tag "^{}" { peeled=$1 } END { print (peeled != "" ? peeled : direct) }')"
+          if [ "$resolved" != "$COMMIT" ]; then
+            echo "tag $TAG resolves to ${resolved:-<missing>}, expected $COMMIT" >&2
+            exit 1
+          fi
+          args=(
+            release create "$TAG" dist/*
+            --repo "$GITHUB_REPOSITORY"
+            --verify-tag
+            --draft
+            --title "Atrium $TAG"
+            --notes-file release-notes/release-notes.md
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+
+      - name: Verify tag and publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          resolved="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v tag="refs/tags/$TAG" '$2 == tag { direct=$1 } $2 == tag "^{}" { peeled=$1 } END { print (peeled != "" ? peeled : direct) }')"
+          if [ "$resolved" != "$COMMIT" ]; then
+            echo "tag $TAG moved to ${resolved:-<missing>} during publication; removing draft release" >&2
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -51,7 +51,7 @@ func run(args []string) error {
 	case "jobs":
 		return jobsCommand(args)
 	case "version", "--version", "-v":
-		fmt.Println("atrium", version.Version)
+		fmt.Print(version.Info())
 		return nil
 	case "help", "--help", "-h":
 		usage()
@@ -79,7 +79,7 @@ Usage:
   atrium backup restore FILE
   atrium jobs run-due            run due background jobs once
   atrium jobs list               list schedules and recent job runs
-  atrium version                 print the version
+  atrium version                 print version, commit and build date
 
 Environment:
   ATRIUM_ADDR                 listen address (default :8080)

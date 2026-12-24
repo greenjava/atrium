@@ -94,6 +94,14 @@ so build the frontend first (`make web-build`, `make setup`, `make build` or
 any Make test target) before running direct `go build` / `go test` commands or
 `go run ./cmd/atrium serve` on a fresh checkout.
 
+## Releases
+
+Prebuilt archives for Linux, macOS and Windows are published on
+[GitHub Releases](https://github.com/greenjava/atrium/releases) from version
+tags, with SHA-256 checksums. See [`CHANGELOG.md`](CHANGELOG.md) for changes
+and [`docs/RELEASING.md`](docs/RELEASING.md) for the release process and
+artifact verification steps.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -184,7 +192,7 @@ atrium backup inspect FILE
 atrium backup restore FILE
 atrium jobs run-due             run due background jobs once
 atrium jobs list                list schedules and recent job runs
-atrium version                  print the version
+atrium version                  print the version, commit and build date
 ```
 
 ### Backup, restore and jobs
@@ -538,6 +546,8 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 - architecture import-boundary tests;
 - plugin runtime tests: manifest validation, sandbox timeout recovery,
   example plugin actions, event dispatch and per-plugin storage persistence;
+- release metadata and packaging script tests, plus release workflow checks
+  on version tags (see [`docs/RELEASING.md`](docs/RELEASING.md));
 - translation key and placeholder parity tests between `en.json` and `fr.json`;
 - frontend linting, formatting and import order with Biome, strict TypeScript
   checks (`noUncheckedIndexedAccess`, `noImplicitReturns`, etc.) and production
@@ -548,9 +558,11 @@ check, `go vet`, `golangci-lint` with complexity, gosec, context and nil
 checks), `go-tests` (race tests with coverage artifact), `postgres-tests`
 (race suite against PostgreSQL 17 with isolated schemas), `ts-quality` (Biome
 check, TypeScript checks, build), `build-and-smoke` (single binary serving
-SPA, API and example plugins), `security` (`govulncheck`, `npm audit`) and
-`PR checks` (title format and PR template sections). See
-[`CONTRIBUTING.md`](CONTRIBUTING.md) for the PR and CodeRabbit workflow.
+SPA, API and example plugins), `security` (`govulncheck`, `npm audit`),
+`workflow-scripts` (release script unit tests and shell syntax) and `PR checks`
+(title format and PR template sections). See
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for the PR and CodeRabbit workflow and
+[`docs/RELEASING.md`](docs/RELEASING.md) for the tagged release process.
 
 Each module has a definition of done: migrations, service authorization and
 validation tests, HTTP contract tests, translations for user-facing strings,

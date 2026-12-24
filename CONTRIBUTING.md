@@ -25,6 +25,13 @@
 - `PR checks` (`.github/workflows/pr-checks.yml`) validates the PR title and
   required description sections (`## Summary`, `## Tests`, `## Checklist`)
   using `.github/scripts/check_pr.py`.
+- `Release` (`.github/workflows/release.yml`) runs on `v*.*.*` tags, validates
+  the changelog and version files, packages Linux/macOS/Windows archives, smoke
+  tests the Linux archive and publishes a GitHub Release. See
+  [`docs/RELEASING.md`](docs/RELEASING.md) for the release checklist.
+- Release metadata tests can run locally with
+  `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`; validate a
+  release with `make release-check TAG=vX.Y.Z`.
 - CodeRabbit reviews pull requests targeting `dev` using `.coderabbit.yaml`
   and posts incremental reviews when the PR is updated.
 
@@ -50,3 +57,8 @@ Read [`docs/MODULES.md`](docs/MODULES.md) before adding a module or changing
 module boundaries. Feature modules must not import each other or
 `internal/app`; cross-module contracts live in `internal/platform` and are
 wired in `internal/app`.
+
+## Releases
+
+Follow [`docs/RELEASING.md`](docs/RELEASING.md) and keep
+[`CHANGELOG.md`](CHANGELOG.md) up to date for user-visible changes.

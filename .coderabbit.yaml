@@ -43,7 +43,9 @@ reviews:
       instructions: |
         Check least-privilege permissions, secret handling, safe shell quoting,
         PR title/body handling and workflow injection risks. The pull request
-        template and metadata validator must stay aligned.
+        template and metadata validator must stay aligned. Release workflows
+        must only publish from tags, validate changelog/version consistency
+        and keep contents: write limited to the publishing job.
     - path: 'web/src/locales/*.json'
       instructions: |
         Verify en.json and fr.json stay in parity: same keys, placeholders and

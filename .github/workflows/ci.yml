@@ -18,6 +18,18 @@ env:
   GOLANGCI_LINT_VERSION: v2.16.0
 
 jobs:
+  workflow-scripts:
+    name: Workflow script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell syntax
+        run: bash -n .github/scripts/package-release.sh
+
+      - name: Test release metadata scripts
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
   ts-quality:
     name: TypeScript quality and build
     runs-on: ubuntu-latest

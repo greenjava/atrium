@@ -1,11 +1,10 @@
 # CodeRabbit configuration for pull requests targeting dev.
 language: fr
 
-tone_instructions: |
-  Focus on correctness, security, tenant/course isolation, SQL portability
-  between SQLite and PostgreSQL, error handling and missing tests. Avoid
-  nitpicks already enforced by gofmt, golangci-lint, Biome and TypeScript.
-  Keep feedback concise and actionable.
+tone_instructions: >-
+  Focus on correctness, security, course/tenant isolation, SQLite/PostgreSQL
+  portability, error handling and missing tests. Skip style nitpicks handled
+  by gofmt, golangci-lint, Biome and TypeScript. Keep feedback concise.
 
 reviews:
   profile: chill

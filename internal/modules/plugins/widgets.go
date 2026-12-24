@@ -2,12 +2,14 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 )
@@ -37,6 +39,37 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 // DashboardWidgets returns validated widgets for the dashboard slot.
 func (s *Service) DashboardWidgets(ctx context.Context, p auth.Principal, locale string) []WidgetView {
 	return s.widgetsFor(ctx, p, "dashboard", locale, "/api/v1/widgets/dashboard", nil)
+}
+
+// AdminWidgets returns validated widgets for the owner-only admin slot.
+func (s *Service) AdminWidgets(ctx context.Context, p auth.Principal, locale string) ([]WidgetView, error) {
+	if !authz.Can(p.Role, authz.CapOrgManage) {
+		return nil, ErrForbidden
+	}
+	return s.widgetsFor(ctx, p, "admin", locale, "/api/v1/widgets/admin", nil), nil
+}
+
+// InvokeAction invokes a plugin action while enforcing admin-widget action
+// ownership under the same runtime lock used for the invocation.
+func (s *Service) InvokeAction(ctx context.Context, p auth.Principal, pluginID, action string, req plugin.ActionRequest) (json.RawMessage, error) {
+	return s.runtime.InvokeActionAuthorized(ctx, pluginID, action, req, func(info plugin.Info) error {
+		if actionRequiresOwner(info, action) && !authz.Can(p.Role, authz.CapOrgManage) {
+			return ErrForbidden
+		}
+		return nil
+	})
+}
+
+func actionRequiresOwner(info plugin.Info, action string) bool {
+	if info.Status != plugin.StatusLoaded {
+		return false
+	}
+	for _, widget := range info.Widgets {
+		if widget.Slot == "admin" && widget.Action == action {
+			return true
+		}
+	}
+	return false
 }
 
 // CourseWidgets returns validated widgets for a course the principal can access.

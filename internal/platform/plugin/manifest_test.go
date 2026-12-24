@@ -73,15 +73,19 @@ func TestLoadManifestWidgets(t *testing.T) {
 	dir := writeTestPlugin(t, map[string]string{
 		"plugin.json": `{"id":"widgets-plugin","name":"Widgets","version":"1","api_version":1,
 		  "capabilities":["widgets"],
-		  "actions":[{"name":"dashboard"}],
-		  "widgets":[{"id":"summary","slot":"dashboard","title":"Summary","action":"dashboard"}]}`,
+		  "actions":[{"name":"dashboard"},{"name":"admin"}],
+		  "widgets":[
+		    {"id":"summary","slot":"dashboard","title":"Summary","action":"dashboard"},
+		    {"id":"overview","slot":"admin","title":"Admin","action":"admin"}
+		  ]}`,
 		"plugin.wasm": "x",
 	})
 	m, err := LoadManifest(dir)
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if len(m.Widgets) != 1 || m.Widgets[0].ID != "summary" || m.Widgets[0].Slot != "dashboard" {
+	if len(m.Widgets) != 2 || m.Widgets[0].ID != "summary" || m.Widgets[0].Slot != "dashboard" ||
+		m.Widgets[1].ID != "overview" || m.Widgets[1].Slot != "admin" {
 		t.Fatalf("unexpected widgets: %+v", m.Widgets)
 	}
 }

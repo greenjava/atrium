@@ -4059,6 +4059,28 @@ paths:
           $ref: '#/components/responses/Error'
         '401':
           $ref: '#/components/responses/Error'
+  /widgets/admin:
+    get:
+      summary: Render plugin widgets for the owner-only admin slot
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Validated admin widgets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [widgets]
+                properties:
+                  widgets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PluginWidget'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /widgets/dashboard:
     get:
       summary: Render loaded plugin widgets for the dashboard slot
@@ -5108,7 +5130,7 @@ components:
           type: string
         slot:
           type: string
-          enum: [dashboard, course]
+          enum: [dashboard, course, admin]
         title:
           type: string
         description:
@@ -5149,7 +5171,7 @@ components:
           type: string
         slot:
           type: string
-          enum: [dashboard, course]
+          enum: [dashboard, course, admin]
         title:
           type: string
         elements:

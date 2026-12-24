@@ -39,6 +39,8 @@ func main() {
 		dashboard(french)
 	case "course":
 		course(in, french)
+	case "admin":
+		adminWidget(french)
 	default:
 		fail("unknown action")
 	}
@@ -103,6 +105,23 @@ func course(in input, french bool) {
 			{"type": "stat", "label": "Course", "value": title},
 			{"type": "badge", "label": "Course slot", "tone": "success"},
 			{"type": "link", "label": title, "href": href},
+		},
+	})
+}
+
+func adminWidget(french bool) {
+	text := "This admin-only widget is visible to organization owners."
+	if french {
+		text = "Ce widget d’administration est réservé aux propriétaires de l’organisation."
+	}
+	encode(map[string]any{
+		"kind":    "atrium.widget",
+		"version": 1,
+		"title":   "Admin overview",
+		"elements": []element{
+			{"type": "text", "text": text},
+			{"type": "stat", "label": "Slot", "value": "admin"},
+			{"type": "badge", "label": "Owner only", "tone": "warning"},
 		},
 	})
 }

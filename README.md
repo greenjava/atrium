@@ -368,7 +368,7 @@ curl -s -b cookies.txt http://localhost:8080/api/v1/plugins/remote-tips/actions/
 ### UI widgets
 
 A plugin can declare a `widgets` capability plus up to 20 declarative widgets
-placed in the `dashboard` or `course` host slot. Each widget names a declared
+placed in the `dashboard`, `course` or owner-only `admin` host slot. Each widget names a declared
 plugin action returning a strict JSON document (`kind: "atrium.widget"`,
 `version: 1`, optional `title`, 1–50 elements):
 
@@ -397,6 +397,7 @@ access. The SPA loads widgets through:
 ```text
 GET /api/v1/widgets/dashboard
 GET /api/v1/courses/{courseId}/widgets
+GET /api/v1/widgets/admin      (organization owner only)
 ```
 
 Widgets are invoked on each page load (no server-side widget cache). Invalid

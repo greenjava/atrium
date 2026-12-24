@@ -35,6 +35,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("GET /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.getSettings)))
 	mux.Handle("PUT /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.updateSettings)))
 	mux.Handle("GET /api/v1/widgets/dashboard", mw(http.HandlerFunc(h.dashboardWidgets)))
+	mux.Handle("GET /api/v1/widgets/admin", mw(http.HandlerFunc(h.adminWidgets)))
 	mux.Handle("GET /api/v1/courses/{courseId}/widgets", mw(http.HandlerFunc(h.courseWidgets)))
 }
 
@@ -49,6 +50,20 @@ func (h *Handler) dashboardWidgets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	widgets := h.svc.DashboardWidgets(r.Context(), p, parseLocale(r.Header.Get("Accept-Language")))
+	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
+}
+
+func (h *Handler) adminWidgets(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	widgets, err := h.svc.AdminWidgets(r.Context(), p, parseLocale(r.Header.Get("Accept-Language")))
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
 }
 
@@ -143,6 +158,8 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 		httpapi.Unauthorized(w, "auth.required", "Authentication required")
 		return
 	}
+	pluginID := r.PathValue("id")
+	actionName := r.PathValue("action")
 
 	var body json.RawMessage
 	if r.Method == http.MethodPost {
@@ -172,7 +189,7 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	output, err := h.svc.runtime.InvokeAction(r.Context(), r.PathValue("id"), r.PathValue("action"), plugin.ActionRequest{
+	output, err := h.svc.InvokeAction(r.Context(), principal, pluginID, actionName, plugin.ActionRequest{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Query:  query,
@@ -192,6 +209,8 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 			httpapi.NotFound(w, "plugin.not_found", "Plugin not found")
 		case errors.Is(err, plugin.ErrActionNotFound):
 			httpapi.NotFound(w, "plugin.action_not_found", "Plugin action not found")
+		case errors.Is(err, ErrForbidden):
+			httpapi.Forbidden(w, "forbidden", "You are not allowed to perform this action")
 		case errors.Is(err, plugin.ErrInvalidOutput):
 			httpapi.WriteError(w, http.StatusBadGateway, "plugin.invalid_output", "Plugin returned invalid JSON", nil)
 		default:

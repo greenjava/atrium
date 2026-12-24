@@ -1,5 +1,4 @@
-# CodeRabbit configuration for pull requests and local CLI reviews.
-# The push-to-dev CLI workflow reads this file too.
+# CodeRabbit configuration for pull requests targeting dev.
 language: fr
 
 tone_instructions: |

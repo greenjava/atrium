@@ -50,6 +50,7 @@ jobs:
         if: steps.guard.outputs.enabled == 'true'
         env:
           CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          CODERABBIT_REGION: ${{ vars.CODERABBIT_REGION }}
           EVENT_BEFORE: ${{ github.event.before }}
         run: |
           base="$EVENT_BEFORE"
@@ -60,8 +61,12 @@ jobs:
             echo "No previous commit to compare against; skipping review"
             exit 0
           fi
-          coderabbit review --committed --base-commit "$base" \
-            --gate major --api-key "$CODERABBIT_API_KEY" | tee coderabbit-review.txt
+          set -o pipefail
+          args=(review --committed --base-commit "$base" --gate major --api-key "$CODERABBIT_API_KEY")
+          if [ -n "${CODERABBIT_REGION:-}" ]; then
+            args+=(--region "$CODERABBIT_REGION")
+          fi
+          coderabbit "${args[@]}" | tee coderabbit-review.txt
 
       - name: Upload CodeRabbit review output
         if: always() && steps.guard.outputs.enabled == 'true'

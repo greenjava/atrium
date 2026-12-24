@@ -77,11 +77,16 @@ jobs:
         if: steps.guard.outputs.enabled == 'true'
         env:
           CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+          CODERABBIT_REGION: ${{ vars.CODERABBIT_REGION }}
           AUDIT_PATH: ${{ inputs.path }}
           AUDIT_GATE: ${{ inputs.gate }}
           BASE_COMMIT: ${{ steps.snapshot.outputs.base }}
         run: |
+          set -o pipefail
           args=(review --committed --base-commit "$BASE_COMMIT" --gate "$AUDIT_GATE" --api-key "$CODERABBIT_API_KEY")
+          if [ -n "${CODERABBIT_REGION:-}" ]; then
+            args+=(--region "$CODERABBIT_REGION")
+          fi
           if [ -n "$AUDIT_PATH" ] && [ "$AUDIT_PATH" != "." ]; then
             args+=(--dir "$AUDIT_PATH")
           fi

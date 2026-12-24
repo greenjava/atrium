@@ -17,21 +17,33 @@
   pushed before CodeRabbit was enabled.
 
 Both CLI workflows are guarded: if the repository secret
-`CODERABBIT_API_KEY` is absent they log a notice and exit successfully.
+`CODERABBIT_API_KEY` is absent they log a notice and exit successfully. When
+the secret is present, review failures (including `Invalid or expired API
+key`) fail the job and the output is uploaded as an artifact.
 
 ## Required setup (one-time)
 
-1. Create a CodeRabbit **Agentic API key** in the CodeRabbit dashboard
-   (API Keys, US or EU region matching the account) for a user with an assigned
-   CodeRabbit seat. CLI reviews consume the seat/plan allowance or usage
-   credits according to the CodeRabbit plan.
+1. Create a CodeRabbit **Agentic API key** (type **Agentic**, not User) in
+   the CodeRabbit dashboard (API Keys, US or EU region matching the account)
+   for a user with an assigned CodeRabbit seat. CLI reviews consume the
+   seat/plan allowance or usage credits according to the CodeRabbit plan. The
+   key must belong to the organization where this repository is installed.
 2. Store it as a GitHub Actions secret:
 
    ```bash
    gh secret set CODERABBIT_API_KEY --repo greenjava/atrium
    ```
 
-3. Optionally inspect/trigger the legacy audit with `gh`:
+3. If the key was created in the **EU** region, configure the repository
+   variable so the CLI targets the right API endpoint:
+
+   ```bash
+   gh variable set CODERABBIT_REGION --repo greenjava/atrium --body eu
+   ```
+
+   Leave it unset for US keys.
+
+4. Optionally inspect/trigger the legacy audit with `gh`:
 
    ```bash
    gh workflow run "CodeRabbit legacy audit" --repo greenjava/atrium \

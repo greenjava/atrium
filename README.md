@@ -693,3 +693,8 @@ instructions). Use feature branches and pull requests for changes to `dev`.
 Near term: additional widget slots or full-text search indexing.
 
 Later: multi-tenant support, Web Push notifications and background sync.
+
+## License
+
+Atrium is licensed under the GNU Affero General Public License v3.0. See
+[`LICENSE`](LICENSE).

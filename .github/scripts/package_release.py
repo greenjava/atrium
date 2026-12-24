@@ -202,7 +202,7 @@ def build_target(
         env=env,
         check=True,
     )
-    for name in ("README.md", "CHANGELOG.md"):
+    for name in ("README.md", "CHANGELOG.md", "LICENSE"):
         destination = stage / name
         shutil.copy2(repo_root / name, destination)
         destination.chmod(0o644)
@@ -220,6 +220,7 @@ def package_release(
         repo_root / "web/dist/index.html",
         repo_root / "README.md",
         repo_root / "CHANGELOG.md",
+        repo_root / "LICENSE",
     ):
         if not required.is_file():
             raise ReleaseError(f"missing required release input: {required}")

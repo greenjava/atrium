@@ -18,7 +18,7 @@ Each release publishes archives for these targets:
 | Windows | `amd64`, `arm64` | `atrium_<version>_windows_<arch>.zip` |
 
 Every archive contains the `atrium` binary (`atrium.exe` on Windows),
-`README.md` and `CHANGELOG.md` in a versioned top-level directory. A
+`README.md`, `CHANGELOG.md` and `LICENSE` in a versioned top-level directory. A
 `atrium_<version>_checksums.txt` file with SHA-256 checksums is published
 alongside the archives. Binaries embed the release version, full commit SHA
 and commit timestamp; `atrium version` prints them.

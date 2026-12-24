@@ -1,0 +1,23 @@
+[Unit]
+Description=Atrium LMS
+Documentation=https://github.com/greenjava/atrium
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=atrium
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/atrium
+EnvironmentFile=-/etc/atrium/atrium.env
+ExecStart=/usr/bin/atrium serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

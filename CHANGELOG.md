@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - GNU Affero General Public License v3.0 (`LICENSE`), included in release
   archives.
+- Linux `.deb` and `.rpm` packages with a systemd unit and default
+  `/etc/atrium/atrium.env` configuration, per-user Windows `.msi` installers
+  and a multi-architecture container image for releases, alongside the simple
+  binary archives.
 
 ## [0.1.0] - 2026-12-24
 

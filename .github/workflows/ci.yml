@@ -16,6 +16,7 @@ env:
   GO_VERSION: '1.26.12'
   NODE_VERSION: '24'
   GOLANGCI_LINT_VERSION: v2.16.0
+  NFPM_VERSION: v2.49.2
 
 jobs:
   workflow-scripts:
@@ -23,6 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install nfpm
+        run: |
+          dest="$(.github/scripts/install_nfpm.sh "$NFPM_VERSION" "$RUNNER_TEMP/tools")"
+          echo "$dest" >> "$GITHUB_PATH"
 
       - name: Test release scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'

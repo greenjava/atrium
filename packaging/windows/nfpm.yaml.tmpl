@@ -1,0 +1,45 @@
+name: "atrium"
+arch: @ARCH@
+platform: "windows"
+version: @VERSION@
+version_schema: "semver"
+release: "1"
+maintainer: "Julien Waechter <julien.waechter@gmail.com>"
+vendor: "Atrium Contributors"
+homepage: "https://github.com/greenjava/atrium"
+license: "AGPL-3.0-only"
+description: "Atrium is a lightweight, self-hosted learning management system."
+contents:
+  - src: @BINARY@
+    dst: "/atrium.exe"
+  - src: @README@
+    dst: "/README.md"
+  - src: @CHANGELOG@
+    dst: "/CHANGELOG.md"
+  - src: @LICENSE@
+    dst: "/LICENSE"
+    type: "license"
+msi:
+  product_name: "Atrium LMS"
+  manufacturer: "Atrium Contributors"
+  install_dir: "Atrium"
+  per_user: true
+  minimal_ui: true
+  file_versions:
+    "/atrium.exe": ""
+  upgrade:
+    downgrade_error_message: "A newer version of Atrium LMS is already installed."
+  shortcuts:
+    - name: "Atrium LMS"
+      target: "/atrium.exe"
+      directory: "ProgramMenuFolder"
+      description: "Start the Atrium LMS server"
+    - name: "Atrium LMS"
+      target: "/atrium.exe"
+      directory: "DesktopFolder"
+      description: "Start the Atrium LMS server"
+  registry:
+    - root: "HKCU"
+      key: 'Software\Atrium'
+      name: "InstallPath"
+      value: "[INSTALLFOLDER]"

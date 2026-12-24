@@ -18,6 +18,7 @@ coverage.html
 
 # Release output
 /dist/
+/docker-context/
 
 # Python bytecode
 __pycache__/

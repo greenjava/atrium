@@ -17,7 +17,8 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    uses: greenjava/ai-review-kit/.github/workflows/review.yml@178cd7ca408e3ee23e9d16b561544a9ee18e463d
+      statuses: write
+    uses: greenjava/ai-review-kit/.github/workflows/review.yml@148a84ed8debac30b6ad163f5b21ab266e5ff140
     with:
       backend: mistral-agents
       model: mistral-5-flash
@@ -25,6 +26,7 @@ jobs:
       allowed_authors: greenjava
       allowed_associations: OWNER,MEMBER,COLLABORATOR
       opt_in_label: ai-review
+      status_context: review / review
       block_on: blocking
     secrets:
       LLM_API_KEY: ${{ secrets.MISTRAL_API_KEY }}

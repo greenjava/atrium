@@ -1026,6 +1026,10 @@ export function AdminPage() {
                   .map((widget) => `${widget.id} (${widget.slot})`)
                   .join(', ') || '—'}
               </p>
+              <p className="metadata">
+                {t('admin.runtime')}: {plugin.runtime || 'wasm'}
+                {plugin.endpoint ? ` · ${plugin.endpoint}` : ''}
+              </p>
               {plugin.status === 'loaded' && settings && (
                 <details className="stack">
                   <summary>{t('admin.pluginSettings')}</summary>

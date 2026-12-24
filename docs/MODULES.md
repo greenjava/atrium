@@ -35,15 +35,14 @@ dependencies and cycles, then applies migrations before serving traffic.
 
 ## Extension points
 
-1. **WebAssembly plugins** (runtime, drop-in directory): see
+1. **Plugins** (WASM or out-of-process HTTP sidecar): see
    [`examples/plugins/README.md`](../examples/plugins/README.md) and
    [`docs/adr/0004-wasm-plugins.md`](adr/0004-wasm-plugins.md). Plugins declare
-   a manifest, subscribe to domain events and expose authenticated actions.
-   They run sandboxed via wazero with explicit capabilities (`events`,
-   `storage`), a timeout and bounded output.
+   a manifest, subscribe to domain events, expose authenticated actions and
+   declarative UI widgets. WASM plugins run sandboxed via wazero with explicit
+   capabilities (`events`, `storage`, `http`, `widgets`), a timeout and bounded
+   output; HTTP plugins use a sidecar endpoint with optional bearer-token auth.
 2. **Compiled-in modules**: add a new package under `internal/modules/<id>`.
-3. **Future tiers**: external processes via API/webhooks/queue, and UI slots
-   for plugin widgets.
 
 ## Module-context extension points
 

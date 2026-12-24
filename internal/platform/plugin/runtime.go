@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -66,6 +67,7 @@ type Runtime struct {
 	logger           *slog.Logger
 	wasm             wazero.Runtime
 	http             *httpGateway
+	remote           *http.Client
 	trustedKeys      map[string]ed25519.PublicKey
 	requireSignature bool
 	mu               sync.RWMutex
@@ -81,6 +83,9 @@ type entry struct {
 	dataDir  string
 	storage  bool
 	http     bool
+	runtime  string
+	endpoint string
+	token    string
 	mu       sync.Mutex
 }
 
@@ -174,6 +179,7 @@ func Load(ctx context.Context, opts Options) (*Runtime, error) {
 		logger:           opts.Logger,
 		wasm:             wasmRuntime,
 		http:             newHTTPGateway(),
+		remote:           newRemotePluginClient(),
 		trustedKeys:      trustedKeys,
 		requireSignature: opts.RequireSignature,
 		settings:         map[string]map[string]any{},
@@ -248,6 +254,27 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 		failWithSignature(manifest.ID, err, signature)
 		return
 	}
+	if manifest.Runtime == RuntimeHTTP {
+		token := ""
+		if manifest.AuthTokenEnv != "" {
+			token = os.Getenv(manifest.AuthTokenEnv)
+			if token == "" {
+				failWithSignature(manifest.ID, fmt.Errorf("auth_token_env %q is not set", manifest.AuthTokenEnv), signature)
+				return
+			}
+		}
+		e := &entry{
+			info: Info{
+				Manifest:  manifest,
+				Status:    StatusLoaded,
+				Signature: signature,
+			},
+			dir: pluginDir, runtime: RuntimeHTTP, endpoint: manifest.Endpoint, token: token,
+		}
+		*entries = append(*entries, e)
+		loaded[manifest.ID] = e
+		return
+	}
 	wasmPath := filepath.Join(pluginDir, filepath.FromSlash(filepath.ToSlash(filepath.Clean(manifest.Entrypoint))))
 	wasmBytes, err := os.ReadFile(wasmPath) //nolint:gosec // entrypoint path is validated to stay inside the plugin directory
 	if err != nil {
@@ -291,6 +318,7 @@ func (r *Runtime) loadOne(ctx context.Context, entries *[]*entry, loaded map[str
 		dataDir:  dataDir,
 		storage:  storage,
 		http:     outboundHTTP,
+		runtime:  RuntimeWASM,
 	}
 	*entries = append(*entries, e)
 	loaded[manifest.ID] = e
@@ -384,6 +412,9 @@ func (r *Runtime) configLocked(e *entry) map[string]any {
 
 // Close releases the WebAssembly runtime.
 func (r *Runtime) Close(ctx context.Context) error {
+	if r.remote != nil {
+		r.remote.CloseIdleConnections()
+	}
 	return r.wasm.Close(ctx)
 }
 
@@ -483,6 +514,9 @@ func (r *Runtime) invoke(ctx context.Context, e *entry, input []byte, args ...st
 
 	callCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+	if e.runtime == RuntimeHTTP {
+		return r.invokeHTTP(callCtx, e, input)
+	}
 	if e.http {
 		callCtx = context.WithValue(callCtx, httpPolicyKey{}, e.info.HTTPAllowlist)
 	}

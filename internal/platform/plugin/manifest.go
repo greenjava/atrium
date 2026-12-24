@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +27,12 @@ const (
 	maxSettingLength = 10_000
 )
 
+// Supported plugin runtimes.
+const (
+	RuntimeWASM = "wasm"
+	RuntimeHTTP = "http"
+)
+
 // Supported setting types.
 const (
 	SettingTypeString  = "string"
@@ -37,6 +44,7 @@ const (
 
 var (
 	pluginIDPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
 	actionPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 	eventPattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`)
 	settingKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -94,6 +102,9 @@ type Manifest struct {
 	Description   string         `json:"description"`
 	Version       string         `json:"version"`
 	APIVersion    int            `json:"api_version"`
+	Runtime       string         `json:"runtime,omitempty"`
+	Endpoint      string         `json:"endpoint,omitempty"`
+	AuthTokenEnv  string         `json:"auth_token_env,omitempty"`
 	Entrypoint    string         `json:"entrypoint,omitempty"`
 	Capabilities  []string       `json:"capabilities,omitempty"`
 	Events        []string       `json:"events,omitempty"`
@@ -130,7 +141,10 @@ func LoadManifest(dir string) (Manifest, error) {
 	if err := ensureEOF(dec); err != nil {
 		return Manifest{}, fmt.Errorf("parse plugin.json: %w", err)
 	}
-	if manifest.Entrypoint == "" {
+	if manifest.Runtime == "" {
+		manifest.Runtime = RuntimeWASM
+	}
+	if manifest.Runtime == RuntimeWASM && manifest.Entrypoint == "" {
 		manifest.Entrypoint = "plugin.wasm"
 	}
 	if err := ValidateManifest(manifest, dir); err != nil {
@@ -164,7 +178,7 @@ func ValidateManifest(m Manifest, dir string) error {
 	if m.APIVersion != SupportedAPIVersion {
 		return fmt.Errorf("unsupported api_version %d (host supports %d)", m.APIVersion, SupportedAPIVersion)
 	}
-	if err := validateEntrypoint(m.Entrypoint, dir); err != nil {
+	if err := validateManifestRuntime(m, dir); err != nil {
 		return err
 	}
 
@@ -181,41 +195,57 @@ func ValidateManifest(m Manifest, dir string) error {
 	if err := validateHTTPAllowlist(m.HTTPAllowlist, capSet["http"]); err != nil {
 		return err
 	}
+	if err := validateRuntimeCapabilities(m.Runtime, capSet); err != nil {
+		return err
+	}
 
-	if len(m.Events) > 0 && !capSet["events"] {
+	if err := validateEvents(m.Events, capSet["events"]); err != nil {
+		return err
+	}
+	if err := validateActions(m.Actions); err != nil {
+		return err
+	}
+	if err := validateSettings(m.Settings); err != nil {
+		return err
+	}
+	return validateWidgets(m.Widgets, m.Actions, capSet["widgets"])
+}
+
+func validateEvents(events []string, capability bool) error {
+	if len(events) > 0 && !capability {
 		return errors.New("events declared without the \"events\" capability")
 	}
-	seenEvents := map[string]bool{}
-	for _, event := range m.Events {
+	seen := map[string]bool{}
+	for _, event := range events {
 		if !eventPattern.MatchString(event) {
 			return fmt.Errorf("invalid event name %q", event)
 		}
-		if seenEvents[event] {
+		if seen[event] {
 			return fmt.Errorf("duplicate event %q", event)
 		}
-		seenEvents[event] = true
+		seen[event] = true
 	}
+	return nil
+}
 
-	if len(m.Actions) > 100 {
+func validateActions(actions []Action) error {
+	if len(actions) > 100 {
 		return errors.New("too many actions (max 100)")
 	}
-	seenActions := map[string]bool{}
-	for _, action := range m.Actions {
+	seen := map[string]bool{}
+	for _, action := range actions {
 		if !actionPattern.MatchString(action.Name) {
 			return fmt.Errorf("invalid action name %q", action.Name)
 		}
 		if len([]rune(action.Description)) > 300 {
 			return fmt.Errorf("action %q description is too long", action.Name)
 		}
-		if seenActions[action.Name] {
+		if seen[action.Name] {
 			return fmt.Errorf("duplicate action %q", action.Name)
 		}
-		seenActions[action.Name] = true
+		seen[action.Name] = true
 	}
-	if err := validateSettings(m.Settings); err != nil {
-		return err
-	}
-	return validateWidgets(m.Widgets, m.Actions, capSet["widgets"])
+	return nil
 }
 
 func validateWidgets(widgets []Widget, actions []Action, capability bool) error {
@@ -452,6 +482,65 @@ func isBlankSettingValue(value any) bool {
 // IsBlankSettingValue reports whether a normalized value is considered empty
 // for required-setting validation.
 func IsBlankSettingValue(value any) bool { return isBlankSettingValue(value) }
+
+func validateManifestRuntime(m Manifest, dir string) error {
+	runtime := m.Runtime
+	if runtime == "" {
+		runtime = RuntimeWASM
+	}
+	switch runtime {
+	case RuntimeWASM:
+		if m.Endpoint != "" {
+			return errors.New("endpoint is only allowed for the http runtime")
+		}
+		if m.AuthTokenEnv != "" {
+			return errors.New("auth_token_env is only allowed for the http runtime")
+		}
+		return validateEntrypoint(m.Entrypoint, dir)
+	case RuntimeHTTP:
+		if m.Entrypoint != "" {
+			return errors.New("http runtime plugins must not declare an entrypoint")
+		}
+		if err := validateHTTPPluginEndpoint(m.Endpoint); err != nil {
+			return err
+		}
+		if m.AuthTokenEnv != "" && !envNamePattern.MatchString(m.AuthTokenEnv) {
+			return fmt.Errorf("invalid auth_token_env %q", m.AuthTokenEnv)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported runtime %q (want wasm or http)", runtime)
+	}
+}
+
+func validateRuntimeCapabilities(runtime string, caps map[string]bool) error {
+	if runtime != RuntimeHTTP {
+		return nil
+	}
+	if caps["storage"] {
+		return errors.New("storage capability is not supported by the http runtime")
+	}
+	if caps["http"] {
+		return errors.New("http capability is not supported by the http runtime")
+	}
+	return nil
+}
+
+func validateHTTPPluginEndpoint(raw string) error {
+	endpoint := strings.TrimSpace(raw)
+	if endpoint == "" {
+		return errors.New("http runtime requires an endpoint URL")
+	}
+	if len(endpoint) > 1000 {
+		return errors.New("endpoint URL must be at most 1000 characters")
+	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+		parsed.Host == "" || parsed.User != nil || strings.ContainsAny(endpoint, " \t\r\n") {
+		return errors.New("endpoint must be an http(s) URL without credentials")
+	}
+	return nil
+}
 
 func validateEntrypoint(entrypoint, dir string) error {
 	if entrypoint == "" || len(entrypoint) > maxEntrypointLen {

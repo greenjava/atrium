@@ -12,12 +12,13 @@ Two example WebAssembly plugins are provided. Each directory contains:
 | `course-journal` | Event subscriptions (`events`) and sandboxed per-plugin storage (`storage`) at `/data`, read back through the `summary` action |
 | `http-client` | Allowlisted outbound HTTP through the `http` capability and `atrium.http_request` host import (`GET /api/v1/plugins/http-client/actions/fetch?url=https://api.example.com/data`) |
 | `widget-demo` | Declarative dashboard and course UI widgets through the `widgets` capability (`GET /api/v1/widgets/dashboard`, `GET /api/v1/courses/{courseId}/widgets`) |
+| `remote-tips` + `remote-tips-server` | Out-of-process HTTP plugin sidecar with auth token support, events, actions and a dashboard widget (`runtime: "http"`) |
 
 ## Install the examples locally
 
 ```bash
 mkdir -p plugins
-cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo plugins/
+cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo examples/plugins/remote-tips plugins/
 ./bin/atrium plugins list
 ./bin/atrium serve
 ```
@@ -194,6 +195,27 @@ For course widgets the action also receives `course_id` and `course_title` in
 `request.query`; the host rejects requests when the user cannot access the
 course. Invalid or failing widgets are logged and skipped so one plugin cannot
 break the page.
+
+## Out-of-process example (`remote-tips`)
+
+`remote-tips` is an HTTP-runtime plugin manifest that points at
+`http://127.0.0.1:18099/invoke`; `remote-tips-server/main.go` is its
+standalone sidecar. It handles `ping`, returns a localized dashboard widget
+from `dashboard`, acknowledges `course.created` events and optionally checks
+`Authorization: Bearer <REMOTE_TIPS_TOKEN>` when that environment variable is
+set on the sidecar (add `"auth_token_env": "REMOTE_TIPS_TOKEN"` to the
+manifest to have Atrium send it).
+
+```bash
+cp -r examples/plugins/remote-tips plugins/
+go run ./examples/plugins/remote-tips-server
+# in another terminal:
+curl -s -b cookies.txt http://localhost:8080/api/v1/plugins/remote-tips/actions/ping
+```
+
+The sidecar can also be run from a container or separate service; expose an
+HTTPS endpoint and configure `auth_token_env` when it is not on a private
+network.
 
 ## Rebuild the examples
 

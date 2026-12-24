@@ -365,6 +365,9 @@ export interface PluginInfo {
   description: string;
   version: string;
   api_version?: number;
+  runtime?: string;
+  endpoint?: string;
+  auth_token_env?: string;
   entrypoint?: string;
   capabilities?: string[];
   events?: string[];

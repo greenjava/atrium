@@ -65,4 +65,4 @@ examples-build:
 
 demo-plugins:
 	mkdir -p plugins
-	cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo plugins/
+	cp -r examples/plugins/study-tips examples/plugins/course-journal examples/plugins/http-client examples/plugins/widget-demo examples/plugins/remote-tips plugins/

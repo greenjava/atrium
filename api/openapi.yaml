@@ -5179,6 +5179,13 @@ components:
           type: string
         api_version:
           type: integer
+        runtime:
+          type: string
+          enum: [wasm, http]
+        endpoint:
+          type: string
+        auth_token_env:
+          type: string
         entrypoint:
           type: string
         capabilities:

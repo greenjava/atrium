@@ -34,10 +34,10 @@ The first milestone implements the core platform:
 - a React + TypeScript single-page application embedded in the binary, installable as a responsive mobile PWA with an offline app shell;
 - English and French UI with a translation parity test;
 - an audit trail and a domain event stream;
-- sandboxed WebAssembly plugins (WASI/wazero) with authenticated actions,
-  event hooks, declarative UI widgets, administrator settings, live reload,
-  Ed25519-signed bundles and an allowlisted outbound HTTP bridge, plus
-  example plugins;
+- sandboxed WebAssembly plugins (WASI/wazero) or out-of-process HTTP plugin
+  sidecars with authenticated actions, event hooks, declarative UI widgets,
+  administrator settings, live reload, Ed25519-signed bundles and an
+  allowlisted outbound HTTP bridge, plus example plugins;
 - an owner administration page for member roles, audit log, backup download, jobs, plugins and system info;
 - SQLite by default, PostgreSQL as an optional driver;
 - an explicit module registry and architecture boundary tests.
@@ -319,6 +319,52 @@ and key possession but there is no certificate chain, expiry, revocation list
 or online key rotation yet; rotate by adding a new key to
 `ATRIUM_PLUGIN_TRUSTED_KEYS`, re-signing and removing the old key.
 
+### Out-of-process (HTTP) plugins
+
+Plugins can run outside the Go process as an HTTP sidecar instead of a WASM
+module. Set `"runtime": "http"` and an `endpoint` URL (no `entrypoint`) in
+`plugin.json`; an optional `auth_token_env` names an environment variable
+whose value is sent as `Authorization: Bearer ...`:
+
+```json
+{
+  "id": "remote-tips",
+  "name": "Remote Tips",
+  "version": "0.1.0",
+  "api_version": 1,
+  "runtime": "http",
+  "endpoint": "http://127.0.0.1:18099/invoke",
+  "auth_token_env": "REMOTE_TIPS_TOKEN",
+  "capabilities": ["events", "widgets"],
+  "events": ["course.created"],
+  "actions": [{"name": "ping"}],
+  "widgets": [{"id": "remote-summary", "slot": "dashboard", "action": "ping"}]
+}
+```
+
+Atrium POSTs the same JSON invocation payload used for WASM stdin
+(`kind`, `plugin`, `action`/`event`, request/user/config or event payload)
+to `endpoint` with `Content-Type: application/json`, `Accept:
+application/json`, `X-Atrium-Plugin: <id>` and `User-Agent:
+Atrium-Plugin/1.0`. A 2xx JSON response is treated as the plugin output
+(validated for actions/widgets, ignored for events); non-2xx responses and
+transport failures become plugin errors. Redirects are not followed, proxies
+are disabled, redirect/error bodies are truncated for diagnostics, and
+output is limited to 1 MiB with the normal per-plugin timeout. Settings,
+signed bundles, reload, event subscriptions and UI widgets work the same way
+as for WASM plugins. A missing `auth_token_env` value marks the plugin
+invalid at load/reload time.
+
+The host does not spawn, supervise or health-check the sidecar and does not
+sandbox its network or filesystem. `storage` and `http` capabilities are
+rejected for the HTTP runtime. Start the example sidecar with:
+
+```bash
+cp -r examples/plugins/remote-tips plugins/
+go run ./examples/plugins/remote-tips-server
+curl -s -b cookies.txt http://localhost:8080/api/v1/plugins/remote-tips/actions/ping
+```
+
 ### UI widgets
 
 A plugin can declare a `widgets` capability plus up to 20 declarative widgets
@@ -532,10 +578,14 @@ risk; they do not replace code review for security and business logic.
   CLI-only (no online restore endpoint) and plugin data directories are not
   included in backups. Audit writes are best-effort; plugin event dispatch is
   synchronous and failures are logged without failing the user request.
-- Plugins have no raw socket access and no database access. Plugin UI widgets
-  are declarative server-rendered documents limited to the `dashboard` and
-  `course` slots (no custom client JavaScript/CSS, interactive forms, admin
-  slot or server-side caching yet). Signed bundles verify Ed25519 signatures against static
+- WASM plugins have no raw socket access and no database access. Out-of-process
+  HTTP plugins run outside Atrium's sandbox, are not spawned or supervised by
+  the host, and have no health checks, retries, mTLS, streaming or capability
+  mapping for storage/outbound HTTP; their endpoint is trusted administrator
+  configuration and bearer tokens are read from the environment at load/reload.
+  Plugin UI widgets are declarative server-rendered documents limited to the
+  `dashboard` and `course` slots (no custom client JavaScript/CSS, interactive
+  forms, admin slot or server-side caching yet). Signed bundles verify Ed25519 signatures against static
   `ATRIUM_PLUGIN_TRUSTED_KEYS` entries and cover files with SHA-256, without
   certificates, expiry/revocation lists or automatic key rotation. Opt-in
   outbound HTTP is restricted
@@ -616,6 +666,6 @@ risk; they do not replace code review for security and business logic.
 
 ## Roadmap
 
-Near term: additional widget slots, out-of-process plugins or full-text search indexing.
+Near term: additional widget slots or full-text search indexing.
 
 Later: multi-tenant support, Web Push notifications and background sync.

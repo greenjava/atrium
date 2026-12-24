@@ -412,7 +412,8 @@
     "pluginSignature_verified": "vérifiée",
     "pluginSignature_unsigned": "non signé",
     "pluginSignature_invalid": "invalide",
-    "widgets": "Widgets"
+    "widgets": "Widgets",
+    "runtime": "Runtime"
   },
   "errors": {
     "auth_invalid_credentials": "Adresse e-mail ou mot de passe invalide.",

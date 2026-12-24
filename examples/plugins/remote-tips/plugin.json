@@ -1,0 +1,30 @@
+{
+  "id": "remote-tips",
+  "name": "Remote Tips",
+  "description": "Out-of-process HTTP plugin sidecar with actions, events and a dashboard widget.",
+  "version": "0.1.0",
+  "api_version": 1,
+  "runtime": "http",
+  "endpoint": "http://127.0.0.1:18099/invoke",
+  "capabilities": ["events", "widgets"],
+  "events": ["course.created"],
+  "actions": [
+    {
+      "name": "ping",
+      "description": "Return plugin configuration and caller context."
+    },
+    {
+      "name": "dashboard",
+      "description": "Return a localized dashboard widget document."
+    }
+  ],
+  "widgets": [
+    {
+      "id": "remote-summary",
+      "slot": "dashboard",
+      "title": "Remote plugin",
+      "description": "Widget served by the out-of-process example plugin.",
+      "action": "dashboard"
+    }
+  ]
+}

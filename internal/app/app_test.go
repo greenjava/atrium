@@ -1097,6 +1097,101 @@ func TestGlobalSearchFlow(t *testing.T) {
 	}
 }
 
+func TestRemotePluginHTTPFlow(t *testing.T) {
+	t.Setenv("ATRIUM_TEST_REMOTE_TOKEN", "remote-secret")
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/invoke" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer remote-secret" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var in struct {
+			Kind   string `json:"kind"`
+			Action string `json:"action"`
+			Locale string `json:"locale"`
+			User   struct {
+				ID string `json:"id"`
+			} `json:"user"`
+			Config map[string]any `json:"config"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if in.Kind == "action" && in.Action == "dashboard" {
+			_, _ = w.Write([]byte(`{"kind":"atrium.widget","version":1,"title":"Remote widget","elements":[{"type":"text","text":"Hello from sidecar"}]}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"plugin": "remote-demo", "action": in.Action, "locale": in.Locale,
+			"user": in.User.ID, "config": in.Config,
+		})
+	}))
+	defer remote.Close()
+
+	pluginsRoot := filepath.Join(t.TempDir(), "plugins")
+	pluginDir := filepath.Join(pluginsRoot, "remote-demo")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"remote-demo","name":"Remote Demo","version":"1.0.0","api_version":1,
+	  "runtime":"http","endpoint":"` + remote.URL + `/invoke","auth_token_env":"ATRIUM_TEST_REMOTE_TOKEN",
+	  "capabilities":["widgets"],
+	  "actions":[{"name":"echo"},{"name":"dashboard"}],
+	  "widgets":[{"id":"remote-widget","slot":"dashboard","title":"Remote","action":"dashboard"}],
+	  "settings":[{"key":"greeting","label":"Greeting","type":"string","default":"hi"}]}`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := newTestServerWithConfig(t, nil, func(cfg *config.Config) {
+		cfg.PluginsDir = pluginsRoot
+	})
+	alice := newTestClient(t, server.URL)
+	reg := alice.post("/api/v1/auth/register", map[string]any{
+		"email": "alice@example.com", "password": "password123", "display_name": "Alice",
+	})
+	expectStatus(t, reg, http.StatusCreated)
+	alice.setCSRF(reg)
+	aliceID, _ := alice.get("/api/v1/auth/me").data["user"].(map[string]any)["id"].(string)
+
+	list := alice.get("/api/v1/plugins")
+	expectStatus(t, list, http.StatusOK)
+	plugins, _ := list.data["plugins"].([]any)
+	if len(plugins) != 1 {
+		t.Fatalf("expected remote plugin: %s", list.raw)
+	}
+	info := plugins[0].(map[string]any)
+	if info["status"] != "loaded" || info["runtime"] != "http" || info["endpoint"] != remote.URL+"/invoke" {
+		t.Fatalf("unexpected remote plugin info: %s", list.raw)
+	}
+	echo := alice.get("/api/v1/plugins/remote-demo/actions/echo")
+	expectStatus(t, echo, http.StatusOK)
+	configMap, _ := echo.data["config"].(map[string]any)
+	if echo.data["user"] != aliceID || configMap["greeting"] != "hi" {
+		t.Fatalf("unexpected remote echo: %s", echo.raw)
+	}
+	widgets := alice.get("/api/v1/widgets/dashboard")
+	expectStatus(t, widgets, http.StatusOK)
+	items, _ := widgets.data["widgets"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["title"] != "Remote widget" {
+		t.Fatalf("unexpected remote widget: %s", widgets.raw)
+	}
+	update := alice.put("/api/v1/admin/plugins/remote-demo/settings", map[string]any{
+		"values": map[string]any{"greeting": "bonjour"},
+	})
+	expectStatus(t, update, http.StatusOK)
+	echo = alice.get("/api/v1/plugins/remote-demo/actions/echo")
+	expectStatus(t, echo, http.StatusOK)
+	configMap, _ = echo.data["config"].(map[string]any)
+	if configMap["greeting"] != "bonjour" {
+		t.Fatalf("settings not forwarded to remote plugin: %s", echo.raw)
+	}
+}
+
 func TestAnnouncementsAndAssignmentsFlow(t *testing.T) {
 	server, _ := newTestServer(t)
 	alice := newTestClient(t, server.URL)

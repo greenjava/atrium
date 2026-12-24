@@ -52,6 +52,23 @@ func TestLoadManifestValid(t *testing.T) {
 	}
 }
 
+func TestLoadManifestHTTPRuntime(t *testing.T) {
+	dir := writeTestPlugin(t, map[string]string{
+		"plugin.json": `{"id":"remote-demo","name":"Remote Demo","version":"1.0.0","api_version":1,
+		  "runtime":"http","endpoint":"http://127.0.0.1:18099/invoke","auth_token_env":"REMOTE_DEMO_TOKEN",
+		  "capabilities":["widgets"],"actions":[{"name":"ping"}],
+		  "widgets":[{"id":"ping","slot":"dashboard","action":"ping"}]}`,
+	})
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	if m.Runtime != RuntimeHTTP || m.Endpoint != "http://127.0.0.1:18099/invoke" ||
+		m.AuthTokenEnv != "REMOTE_DEMO_TOKEN" || m.Entrypoint != "" || len(m.Widgets) != 1 {
+		t.Fatalf("unexpected remote manifest: %+v", m)
+	}
+}
+
 func TestLoadManifestWidgets(t *testing.T) {
 	dir := writeTestPlugin(t, map[string]string{
 		"plugin.json": `{"id":"widgets-plugin","name":"Widgets","version":"1","api_version":1,
@@ -238,6 +255,56 @@ func TestLoadManifestRejectsInvalid(t *testing.T) {
 			"duplicate http allowlist entry",
 			`{"id":"p","name":"P","version":"1","api_version":1,"capabilities":["http"],"http_allowlist":["api.example.com","api.example.com"]}`,
 			"duplicate http_allowlist entry",
+		},
+		{
+			"unsupported runtime",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"process"}`,
+			"unsupported runtime",
+		},
+		{
+			"http runtime without endpoint",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http"}`,
+			"requires an endpoint",
+		},
+		{
+			"http runtime bad endpoint scheme",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"ftp://127.0.0.1/invoke"}`,
+			"must be an http(s) URL",
+		},
+		{
+			"http runtime endpoint credentials",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"https://user:pass@example.com/invoke"}`,
+			"must be an http(s) URL",
+		},
+		{
+			"http runtime entrypoint",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"http://127.0.0.1/invoke","entrypoint":"plugin.wasm"}`,
+			"must not declare an entrypoint",
+		},
+		{
+			"http runtime storage capability",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"http://127.0.0.1/invoke","capabilities":["storage"]}`,
+			"storage capability is not supported",
+		},
+		{
+			"http runtime outbound http capability",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"http://127.0.0.1/invoke","capabilities":["http"],"http_allowlist":["api.example.com"]}`,
+			"http capability is not supported",
+		},
+		{
+			"http runtime invalid token env",
+			`{"id":"p","name":"P","version":"1","api_version":1,"runtime":"http","endpoint":"http://127.0.0.1/invoke","auth_token_env":"lowercase_token"}`,
+			"invalid auth_token_env",
+		},
+		{
+			"wasm runtime endpoint",
+			`{"id":"p","name":"P","version":"1","api_version":1,"endpoint":"http://127.0.0.1/invoke"}`,
+			"only allowed for the http runtime",
+		},
+		{
+			"wasm runtime token env",
+			`{"id":"p","name":"P","version":"1","api_version":1,"auth_token_env":"PLUGIN_TOKEN"}`,
+			"only allowed for the http runtime",
 		},
 		{
 			"widget without capability",

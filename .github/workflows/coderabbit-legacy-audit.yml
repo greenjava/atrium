@@ -57,6 +57,27 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/coderabbit" --version
 
+      - name: Validate CodeRabbit key type
+        id: keycheck
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
+        run: |
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$CODERABBIT_API_KEY" > "$keyfile"
+          principal="$(coderabbit api --api-key-file "$keyfile" me)" || {
+            echo "Invalid or expired CodeRabbit API key"
+            exit 1
+          }
+          key_type="$(printf '%s' "$principal" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("principal", {}).get("key_type", ""))')"
+          if [ "$key_type" != "agentic" ]; then
+            echo "::warning::CODERABBIT_API_KEY has key_type '$key_type'; CodeRabbit CLI reviews require an Agentic key with an assigned seat. Skipping review."
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "usable=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build synthetic review snapshot
         id: snapshot
         if: steps.guard.outputs.enabled == 'true'
@@ -74,7 +95,7 @@ jobs:
           git diff --stat "$base" HEAD -- . | tail -n 5
 
       - name: Audit existing code
-        if: steps.guard.outputs.enabled == 'true'
+        if: steps.guard.outputs.enabled == 'true' && steps.keycheck.outputs.usable == 'true'
         env:
           CODERABBIT_API_KEY: ${{ secrets.CODERABBIT_API_KEY }}
           CODERABBIT_REGION: ${{ vars.CODERABBIT_REGION }}
@@ -93,7 +114,7 @@ jobs:
           coderabbit "${args[@]}" | tee coderabbit-legacy-review.txt
 
       - name: Upload CodeRabbit audit output
-        if: always() && steps.guard.outputs.enabled == 'true'
+        if: always() && steps.guard.outputs.enabled == 'true' && steps.keycheck.outputs.usable == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: coderabbit-legacy-review

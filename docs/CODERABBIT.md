@@ -17,17 +17,35 @@
   pushed before CodeRabbit was enabled.
 
 Both CLI workflows are guarded: if the repository secret
-`CODERABBIT_API_KEY` is absent they log a notice and exit successfully. When
-the secret is present, review failures (including `Invalid or expired API
-key`) fail the job and the output is uploaded as an artifact.
+`CODERABBIT_API_KEY` is absent they log a notice and exit successfully. They
+also call `coderabbit api --api-key-file ... me` before reviewing and check
+`principal.key_type`: only an `agentic` key runs reviews. A `user` or
+`organization` key logs a warning and skips the CLI review, because CodeRabbit
+only accepts Agentic keys (with an assigned seat) for headless CLI reviews.
+When the key is invalid/expired or an Agentic review fails, the job fails and
+the output is uploaded as an artifact.
 
 ## Required setup (one-time)
 
-1. Create a CodeRabbit **Agentic API key** (type **Agentic**, not User) in
-   the CodeRabbit dashboard (API Keys, US or EU region matching the account)
-   for a user with an assigned CodeRabbit seat. CLI reviews consume the
-   seat/plan allowance or usage credits according to the CodeRabbit plan. The
-   key must belong to the organization where this repository is installed.
+1. Create a CodeRabbit **Agentic API key** in the CodeRabbit dashboard
+   (API Keys, US or EU region matching the account) for a user with an
+   assigned CodeRabbit seat. CLI reviews consume the seat/plan allowance or
+   usage credits according to the CodeRabbit plan. The key must belong to the
+   organization where this repository is installed.
+   Note: the CodeRabbit UI can show **User key** and **Organisation key**
+   choices on accounts without an Agentic key option; those create key types
+   `user`/`organization`, which work for API reads but are not accepted for
+   headless CLI reviews. Verify a key with:
+
+   ```bash
+   printf '%s' 'cr-...' > /tmp/cr.key
+   coderabbit api --api-key-file /tmp/cr.key me
+   rm -f /tmp/cr.key
+   ```
+
+   `principal.key_type` must be `agentic`. On the Free plan without an
+   assigned seat, Agentic keys may not be available; use PR reviews through
+   the GitHub App or local CLI with browser login instead.
 2. Store it as a GitHub Actions secret:
 
    ```bash

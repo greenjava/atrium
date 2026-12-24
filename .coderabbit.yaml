@@ -39,10 +39,19 @@ reviews:
         Check strict TypeScript usage, React hook dependencies, accessibility,
         error handling and translation key parity between en.json and fr.json.
         Never expose secrets or render untrusted HTML.
-    - path: '.github/workflows/**/*.yml'
+    - path: '.github/**'
       instructions: |
         Check least-privilege permissions, secret handling, safe shell quoting,
-        untrusted input handling and workflow injection risks.
+        PR title/body handling and workflow injection risks. The pull request
+        template and metadata validator must stay aligned.
+    - path: 'web/src/locales/*.json'
+      instructions: |
+        Verify en.json and fr.json stay in parity: same keys, placeholders and
+        non-empty translations. Flag untranslated UI strings.
+    - path: 'api/openapi.yaml'
+      instructions: |
+        Check endpoint, parameter, schema, error and authentication docs match
+        the Go handlers and tests; flag undocumented contract changes.
 
 chat:
   auto_reply: true

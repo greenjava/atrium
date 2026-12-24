@@ -528,6 +528,8 @@ The project treats tests as the contract that makes AI-assisted changes safe.
 
 - Go formatting check, `go vet`, and `golangci-lint`;
 - Go unit and integration tests with the race detector (`go test -race ./...`);
+- PR title/template validation through `.github/workflows/pr-checks.yml`,
+  `.github/scripts/check_pr.py` and `CONTRIBUTING.md`;
 - HTTP end-to-end tests against a real SQLite database and full middleware;
 - the same module and HTTP suites against PostgreSQL 17 when
   `ATRIUM_TEST_POSTGRES_DSN` is set (each test uses an isolated schema);
@@ -546,7 +548,9 @@ check, `go vet`, `golangci-lint` with complexity, gosec, context and nil
 checks), `go-tests` (race tests with coverage artifact), `postgres-tests`
 (race suite against PostgreSQL 17 with isolated schemas), `ts-quality` (Biome
 check, TypeScript checks, build), `build-and-smoke` (single binary serving
-SPA, API and example plugins) and `security` (`govulncheck`, `npm audit`).
+SPA, API and example plugins), `security` (`govulncheck`, `npm audit`) and
+`PR checks` (title format and PR template sections). See
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for the PR and CodeRabbit workflow.
 
 Each module has a definition of done: migrations, service authorization and
 validation tests, HTTP contract tests, translations for user-facing strings,

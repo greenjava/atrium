@@ -1331,6 +1331,7 @@ export const api = {
   search: (query: string, limit = 20) =>
     request<SearchResponse>(`/search?q=${encodeURIComponent(query)}&limit=${limit}`),
   getDashboardWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/dashboard'),
+  getAdminWidgets: () => request<{ widgets: PluginWidget[] }>('/widgets/admin'),
   getCourseWidgets: (courseId: string) =>
     request<{ widgets: PluginWidget[] }>(`/courses/${courseId}/widgets`),
   reloadPlugins: () =>

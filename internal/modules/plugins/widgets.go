@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jwaechter/atrium/internal/platform/auth"
+	"github.com/jwaechter/atrium/internal/platform/authz"
 	"github.com/jwaechter/atrium/internal/platform/courseaccess"
 	"github.com/jwaechter/atrium/internal/platform/plugin"
 )
@@ -37,6 +38,14 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 // DashboardWidgets returns validated widgets for the dashboard slot.
 func (s *Service) DashboardWidgets(ctx context.Context, p auth.Principal, locale string) []WidgetView {
 	return s.widgetsFor(ctx, p, "dashboard", locale, "/api/v1/widgets/dashboard", nil)
+}
+
+// AdminWidgets returns validated widgets for the owner-only admin slot.
+func (s *Service) AdminWidgets(ctx context.Context, p auth.Principal, locale string) ([]WidgetView, error) {
+	if !authz.Can(p.Role, authz.CapOrgManage) {
+		return nil, ErrForbidden
+	}
+	return s.widgetsFor(ctx, p, "admin", locale, "/api/v1/widgets/admin", nil), nil
 }
 
 // CourseWidgets returns validated widgets for a course the principal can access.

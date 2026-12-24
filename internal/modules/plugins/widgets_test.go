@@ -70,6 +70,7 @@ func TestWidgetServiceDashboardAndCourse(t *testing.T) {
 	ctx := context.Background()
 	student := testutil.Principal("student", "org1", authz.RoleStudent)
 	outsider := testutil.Principal("outsider", "org1", authz.RoleStudent)
+	owner := testutil.Principal("owner", "org1", authz.RoleOwner)
 
 	widgets := svc.DashboardWidgets(ctx, student, "fr")
 	if len(widgets) != 1 {
@@ -110,6 +111,17 @@ func TestWidgetServiceDashboardAndCourse(t *testing.T) {
 	}
 	if cw.Elements[3].Href != "/courses/course1" {
 		t.Fatalf("unexpected course link: %+v", cw.Elements[3])
+	}
+	adminWidgets, err := svc.AdminWidgets(ctx, owner, "en")
+	if err != nil || len(adminWidgets) != 1 || adminWidgets[0].Slot != "admin" ||
+		adminWidgets[0].WidgetID != "admin-overview" || adminWidgets[0].Title != "Admin overview" {
+		t.Fatalf("AdminWidgets: %+v err=%v", adminWidgets, err)
+	}
+	if elements := adminWidgets[0].Elements; len(elements) != 3 || elements[1].Value != "admin" {
+		t.Fatalf("unexpected admin widget elements: %+v", elements)
+	}
+	if _, err := svc.AdminWidgets(ctx, student, "en"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("student admin widget: expected forbidden, got %v", err)
 	}
 	if _, err := svc.CourseWidgets(ctx, outsider, "course1", "en"); !errors.Is(err, courseaccess.ErrForbidden) {
 		t.Fatalf("outsider course widget: expected forbidden, got %v", err)

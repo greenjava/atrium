@@ -12,11 +12,13 @@ import {
   type OrgRole,
   type PluginInfo,
   type PluginSettings,
+  type PluginWidget,
   type Webhook,
   type WebhookDelivery,
 } from '../api';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { PluginSettingsForm } from '../components/PluginSettingsForm';
+import { PluginWidgets } from '../components/PluginWidgets';
 import { useI18n } from '../i18n';
 
 const AUDIT_PAGE_SIZE = 20;
@@ -35,6 +37,7 @@ export function AdminPage() {
   const [audit, setAudit] = useState<AuditEventsResponse | null>(null);
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [pluginSettings, setPluginSettings] = useState<Record<string, PluginSettings>>({});
+  const [adminWidgets, setAdminWidgets] = useState<PluginWidget[]>([]);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [jobs, setJobs] = useState<JobsResponse | null>(null);
   const [ltiTools, setLtiTools] = useState<LtiTool[] | null>(null);
@@ -69,6 +72,7 @@ export function AdminPage() {
         ltiData,
         webhookData,
         deliveryData,
+        widgetData,
       ] = await Promise.all([
         api.listMembers(),
         api.listInvitations(),
@@ -81,6 +85,7 @@ export function AdminPage() {
         api.listLtiTools(),
         api.listWebhooks(),
         api.listWebhookDeliveries(),
+        api.getAdminWidgets().catch(() => ({ widgets: [] as PluginWidget[] })),
       ]);
       setMembers(memberData.members);
       setInvitations(invitationData.invitations);
@@ -100,6 +105,7 @@ export function AdminPage() {
       setLtiTools(ltiData.tools);
       setWebhooks(webhookData.webhooks);
       setDeliveries(deliveryData.deliveries);
+      setAdminWidgets(widgetData.widgets);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(t('common.error')));
@@ -335,6 +341,8 @@ export function AdminPage() {
         </div>
       </div>
       <ErrorMessage error={error} />
+
+      <PluginWidgets widgets={adminWidgets} />
 
       <section className="card stack" aria-labelledby="admin-system-heading">
         <h2 id="admin-system-heading">{t('admin.system')}</h2>

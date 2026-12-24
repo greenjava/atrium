@@ -1,7 +1,7 @@
 {
   "id": "widget-demo",
   "name": "Widget Demo",
-  "description": "Adds dashboard and course widgets rendered by the Atrium host.",
+  "description": "Adds dashboard, course and admin widgets rendered by the Atrium host.",
   "version": "0.1.0",
   "api_version": 1,
   "entrypoint": "plugin.wasm",
@@ -14,6 +14,10 @@
     {
       "name": "course",
       "description": "Return the course widget document using the course query context."
+    },
+    {
+      "name": "admin",
+      "description": "Return the owner-only admin widget document."
     }
   ],
   "widgets": [
@@ -30,6 +34,13 @@
       "title": "Course widget",
       "description": "Shows the course context passed to the plugin.",
       "action": "course"
+    },
+    {
+      "id": "admin-overview",
+      "slot": "admin",
+      "title": "Admin overview",
+      "description": "Owner-only widget shown on the administration page.",
+      "action": "admin"
     }
   ]
 }

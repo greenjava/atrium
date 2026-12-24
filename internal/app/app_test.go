@@ -907,6 +907,20 @@ func TestPluginWidgetsFlow(t *testing.T) {
 		t.Fatalf("unexpected course widget: %s", courseWidgets.raw)
 	}
 	expectStatus(t, charlie.get("/api/v1/courses/"+courseID+"/widgets"), http.StatusForbidden)
+
+	adminWidgets := alice.get("/api/v1/widgets/admin")
+	expectStatus(t, adminWidgets, http.StatusOK)
+	adminItems, _ := adminWidgets.data["widgets"].([]any)
+	if len(adminItems) != 1 {
+		t.Fatalf("expected one admin widget: %s", adminWidgets.raw)
+	}
+	adminWidget := adminItems[0].(map[string]any)
+	if adminWidget["widget_id"] != "admin-overview" || adminWidget["slot"] != "admin" {
+		t.Fatalf("unexpected admin widget: %s", adminWidgets.raw)
+	}
+	expectStatus(t, bob.get("/api/v1/widgets/admin"), http.StatusForbidden)
+	expectStatus(t, anon.get("/api/v1/widgets/admin"), http.StatusUnauthorized)
+
 	missing := alice.get("/api/v1/courses/missing-course/widgets")
 	expectStatus(t, missing, http.StatusNotFound)
 	if code := errorCode(t, missing); code != "course_not_found" {

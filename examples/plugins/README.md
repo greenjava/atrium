@@ -11,7 +11,7 @@ Two example WebAssembly plugins are provided. Each directory contains:
 | `study-tips` | Authenticated HTTP action with no capabilities and a `default_locale` setting (`GET /api/v1/plugins/study-tips/actions/tip?lang=fr`) |
 | `course-journal` | Event subscriptions (`events`) and sandboxed per-plugin storage (`storage`) at `/data`, read back through the `summary` action |
 | `http-client` | Allowlisted outbound HTTP through the `http` capability and `atrium.http_request` host import (`GET /api/v1/plugins/http-client/actions/fetch?url=https://api.example.com/data`) |
-| `widget-demo` | Declarative dashboard and course UI widgets through the `widgets` capability (`GET /api/v1/widgets/dashboard`, `GET /api/v1/courses/{courseId}/widgets`) |
+| `widget-demo` | Declarative dashboard, course and admin UI widgets through the `widgets` capability (`GET /api/v1/widgets/dashboard`, `GET /api/v1/courses/{courseId}/widgets`, `GET /api/v1/widgets/admin`) |
 | `remote-tips` + `remote-tips-server` | Out-of-process HTTP plugin sidecar with auth token support, events, actions and a dashboard widget (`runtime: "http"`) |
 
 ## Install the examples locally
@@ -169,7 +169,8 @@ A plugin with `"capabilities": ["widgets"]` declares one or more widgets in
 ]
 ```
 
-`slot` is `dashboard` or `course`; `action` must be declared in `actions`.
+`slot` is `dashboard`, `course` or `admin` (owner-only); `action` must be
+declared in `actions`.
 The action returns a strict JSON document:
 
 ```json

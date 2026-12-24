@@ -58,6 +58,7 @@ var (
 	allowedWidgetSlots = map[string]bool{
 		"dashboard": true,
 		"course":    true,
+		"admin":     true,
 	}
 	httpHostPattern = regexp.MustCompile(`^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )

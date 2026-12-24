@@ -35,6 +35,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, mw func(http.Handler) http.
 	mux.Handle("GET /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.getSettings)))
 	mux.Handle("PUT /api/v1/admin/plugins/{id}/settings", mw(http.HandlerFunc(h.updateSettings)))
 	mux.Handle("GET /api/v1/widgets/dashboard", mw(http.HandlerFunc(h.dashboardWidgets)))
+	mux.Handle("GET /api/v1/widgets/admin", mw(http.HandlerFunc(h.adminWidgets)))
 	mux.Handle("GET /api/v1/courses/{courseId}/widgets", mw(http.HandlerFunc(h.courseWidgets)))
 }
 
@@ -49,6 +50,20 @@ func (h *Handler) dashboardWidgets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	widgets := h.svc.DashboardWidgets(r.Context(), p, parseLocale(r.Header.Get("Accept-Language")))
+	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
+}
+
+func (h *Handler) adminWidgets(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.From(r.Context())
+	if !ok {
+		httpapi.Unauthorized(w, "auth.required", "Authentication required")
+		return
+	}
+	widgets, err := h.svc.AdminWidgets(r.Context(), p, parseLocale(r.Header.Get("Accept-Language")))
+	if err != nil {
+		writeSettingsError(w, err)
+		return
+	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{"widgets": widgets})
 }
 
